@@ -7,7 +7,7 @@
 - `docs/architecture.md` — 모듈 책임·의존 방향
 - `docs/runbook.md` — 명령·D1 마이그레이션·세션 운영·배포 체크·실패 모드
 - `docs/design/preference-draw-mode.md` — 선호 모드 설계·결정 근거
-- `backlog.md` — 작업 큐
+- 작업 큐 — GitHub issues labeled `task-queue`
 - `DESIGN.md` — 비주얼/팔레트/레이아웃
 
 ## Golden Principles — 핵심 불변식 (절대 깨지 말 것)
