@@ -212,10 +212,6 @@ body {
   outline: none;
   transition: border-color 0.15s;
 }
-.input:focus,
-.textarea:focus {
-  border-color: var(--ink);
-}
 .input-num {
   width: 64px;
   flex: 0 0 auto;
@@ -225,6 +221,10 @@ body {
   resize: vertical;
   margin: 10px 0;
   font-feature-settings: "tnum";
+}
+.input:focus,
+.textarea:focus {
+  border-color: var(--ink);
 }
 .field {
   display: flex;
@@ -296,16 +296,6 @@ body {
 .btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-/* Unified keyboard focus ring — inputs use border-color (above); interactive
-   controls get an ink outline only for keyboard nav, not mouse clicks. */
-.btn:focus-visible,
-.spin-btn:focus-visible,
-.overlay-close:focus-visible,
-.import summary:focus-visible,
-.li-del:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
 }
 .file-btn {
   display: inline-flex;
@@ -589,6 +579,16 @@ body {
     background 0.15s,
     transform 0.1s;
 }
+.spin-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+body.stage-mode .spin-btn {
+  width: clamp(120px, 11vw, 168px);
+  height: clamp(120px, 11vw, 168px);
+  font-size: clamp(22px, 2vw, 30px);
+  border-width: 7px;
+}
 .spin-btn:hover:not([aria-disabled="true"]) {
   background: var(--primary-active);
 }
@@ -688,8 +688,8 @@ body {
 .ladder-slots button:disabled {
   cursor: default;
 }
-.ladder-slots.is-armed button:not(:disabled):hover,
-.ladder-slots button:focus-visible {
+.ladder-slots button:focus-visible,
+.ladder-slots.is-armed button:not(:disabled):hover {
   outline: 3px solid var(--pink);
   outline-offset: -3px;
 }
@@ -889,6 +889,16 @@ body.ladder-on .wheel-wrap {
   background: var(--surface-strong);
 }
 
+/* Unified keyboard focus ring — inputs use border-color (above); interactive
+   controls get an ink outline only for keyboard nav, not mouse clicks. */
+.btn:focus-visible,
+.overlay-close:focus-visible,
+.import summary:focus-visible,
+.li-del:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
 /* Confirm dialog */
 .confirm-card {
   max-width: 400px;
@@ -910,9 +920,6 @@ body.ladder-on .wheel-wrap {
   background: var(--teal);
   color: var(--on-dark);
   padding: 44px 60px;
-}
-#winner-overlay .eyebrow {
-  color: var(--peach);
 }
 .winner-name {
   font-family: var(--font-display);
@@ -1036,6 +1043,9 @@ body.ladder-on .wheel-wrap {
 .result-card .eyebrow {
   color: var(--pink);
 }
+#winner-overlay .eyebrow {
+  color: var(--peach);
+}
 .result-subhead {
   font-size: 13px;
   font-weight: 700;
@@ -1079,6 +1089,12 @@ body.ladder-on .wheel-wrap {
    main.ts gates it there: idle drift and the confetti burst are skipped. The spin
    (and its reveal pulse) stays — the viewer asked for it by pressing START. */
 @media (prefers-reduced-motion: reduce) {
+  .btn,
+  .spin-btn,
+  .input,
+  .textarea {
+    transition: none;
+  }
   .overlay,
   .overlay-card,
   .spin-btn.is-spinning,
@@ -1087,12 +1103,6 @@ body.ladder-on .wheel-wrap {
   .wheel-wrap.launching,
   .wheel-wrap.zooming {
     animation: none;
-  }
-  .btn,
-  .spin-btn,
-  .input,
-  .textarea {
-    transition: none;
   }
   .spin-btn:active:not(:disabled) {
     transform: translate(-50%, -50%);
@@ -1143,12 +1153,6 @@ body.stage-mode .ladder {
 body.stage-mode .ladder-actions .btn {
   font-size: clamp(15px, 1.4vw, 20px);
   padding: 12px 24px;
-}
-body.stage-mode .spin-btn {
-  width: clamp(120px, 11vw, 168px);
-  height: clamp(120px, 11vw, 168px);
-  font-size: clamp(22px, 2vw, 30px);
-  border-width: 7px;
 }
 body.stage-mode .status {
   font-size: clamp(15px, 1.6vw, 22px);
