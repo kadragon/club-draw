@@ -7,8 +7,7 @@
 export const MAX_PICKS = 3;
 
 export type NormalizedPicks =
-  | { ok: true; prizeIds: string[] }
-  | { ok: false; error: "unknown-prize" | "too-many" };
+  { ok: true; prizeIds: string[] } | { ok: false; error: "unknown-prize" | "too-many" };
 
 /**
  * Validate one participant's submitted selection against the session's prizes.
