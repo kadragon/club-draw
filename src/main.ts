@@ -41,6 +41,7 @@ import {
   ladderInputs,
   lockRun,
   pendingCols,
+  playerAt,
   prizeAt,
   regenerateRungs,
   revealAt,
@@ -52,14 +53,9 @@ import {
 import {
   createLadderView,
   type LadderAnim,
-  type LadderBaseKey,
-  type LadderPath,
-  type LadderViewModel,
-  ladderBaseFresh,
-  ladderBaseKey,
-  ladderFrame,
   ladderLayout,
   moveRungCursor,
+  rosterColors,
   rungAt,
 } from "./ladder-view.js";
 import { createMotionPreference } from "./motion.js";
@@ -88,7 +84,7 @@ import {
   saveState,
   setParticipantWins,
 } from "./state.js";
-import type { DrawMethod, DrawMode, Participant, PicksMap, Prize } from "./types.js";
+import type { DrawMethod, DrawMode, PicksMap, Prize } from "./types.js";
 import { renderParticipantList, renderPrizeList, renderRecordList } from "./ui.js";
 import { createWheel, getTailTime, LABEL_INK, PALETTE } from "./wheel.js";
 
@@ -517,101 +513,11 @@ function syncLadderRun() {
   if (ladderRun !== before || !ladderRun) ladderPick = null;
 }
 
-const playersById = (run: LadderRun): Map<string, Participant> =>
-  new Map(run.players.map((p) => [p.id, p]));
-
-/** Pass `byId` when looking up many columns (e.g. building the whole view model). */
-const playerAt = (
-  run: LadderRun,
-  col: number,
-  byId = playersById(run),
-): Participant | undefined => {
-  const id = run.placement[col];
-  return id == null ? undefined : byId.get(id);
-};
-
-const rosterIndex = (): Map<string, number> => new Map(state.participants.map((x, i) => [x.id, i]));
-
-/**
- * Palette slot keyed to roster position (by id — run.players may be stale objects).
- * Pass `index` when coloring many ids (e.g. building the whole view model).
- */
-const colorFor = (id: string | null | undefined, index = rosterIndex()): number =>
-  (id == null ? undefined : index.get(id)) ?? 0;
-
-/**
- * The view model minus the per-frame overlay (path being animated, rung cursor):
- * labels, revealed paths, and each path's points and color keyed by column. Rebuilt
- * on every full canvas render; animation frames and cursor moves reuse it while
- * `key` — the run's fields and the roster, by reference — is unchanged.
- */
-interface LadderFrameBase {
-  run: LadderRun;
-  key: LadderBaseKey;
-  model: LadderViewModel;
-  pathAt: readonly LadderPath[];
-}
-
-let ladderBase: LadderFrameBase | null = null;
-
-function ladderFrameBase(run: LadderRun): LadderFrameBase {
-  const prizeName = new Map(run.prizes.map((z) => [z.id, z.name]));
-  const byId = playersById(run);
-  const roster = rosterIndex();
-  // Pre-lock nothing is revealed or animating, so there is no path to draw.
-  const ends = run.traces ?? [];
-  const reached = new Set(ends.filter((_, c) => run.revealed[c]).map((t) => t.endCol));
-  const pathAt = ends.map((t, c) => ({
-    points: t.path,
-    color: colorFor(run.placement[c], roster),
-  }));
-  const model: LadderViewModel = {
-    ladder: run.ladder,
-    top: run.players.map((_, c) => {
-      const p = playerAt(run, c, byId);
-      return p ? { name: p.name, color: colorFor(p.id, roster) } : null;
-    }),
-    bottom: run.players.map((_, c) => {
-      const id = run.slots?.[c] ?? null;
-      return {
-        covered: !reached.has(c),
-        prize: id === null ? null : (prizeName.get(id) ?? null),
-      };
-    }),
-    paths: pathAt.filter((_, c) => run.revealed[c]).map((p) => ({ ...p, progress: 1 })),
-  };
-  // The roster is keyed by reference, yet adds `push` in place: safe only because an
-  // append never shifts an existing id's index, so no color changes. Anything that
-  // reorders or removes participants must replace `state.participants`.
-  return { run, key: ladderBaseKey(run, state.participants), model, pathAt };
-}
-
-/** The base plus the path in flight and, before lock, the focused rung cursor. */
-function ladderModel({ run, model, pathAt }: LadderFrameBase): LadderViewModel {
-  return ladderFrame(model, pathAt, {
+function renderLadderCanvas() {
+  ladderView.draw(ladderRun, state.participants, {
     anim: ladderAnim,
     cursor: ladderCursorShown ? ladderCursor : null,
-    locked: isLocked(run),
   });
-}
-
-function renderLadderCanvas() {
-  ladderBase = ladderRun ? ladderFrameBase(ladderRun) : null;
-  ladderView.setModel(ladderBase && ladderModel(ladderBase));
-}
-
-/**
- * Overlay-only change (animation frame, cursor move/focus): reuse the base unless
- * the run was replaced or any of its source references changed since it was built.
- */
-function renderLadderFrame() {
-  if (
-    !ladderRun ||
-    ladderBase?.run !== ladderRun ||
-    !ladderBaseFresh(ladderBase.key, ladderRun, state.participants)
-  )
-    return renderLadderCanvas();
-  ladderView.setModel(ladderModel(ladderBase));
 }
 
 function renderLadder() {
@@ -677,6 +583,7 @@ function renderLadderPlacement() {
   );
 
   const waiting = open ? waitingPlayers(run) : [];
+  const colors = rosterColors(state.participants);
   els.ladderRoster.hidden = waiting.length === 0;
   els.ladderRoster.replaceChildren(
     ...waiting.map((p) => {
@@ -685,7 +592,7 @@ function renderLadderPlacement() {
       b.className = "ladder-chip";
       b.dataset.key = `chip:${p.id}`;
       b.textContent = p.name;
-      const k = colorFor(p.id) % PALETTE.length;
+      const k = (colors.get(p.id) ?? 0) % PALETTE.length;
       b.style.setProperty("--chip-bg", PALETTE[k]!);
       b.style.setProperty("--chip-ink", LABEL_INK[k]!);
       b.setAttribute("aria-pressed", String(ladderPick === p.id));
@@ -859,13 +766,13 @@ function onLadderCanvasKey(e: KeyboardEvent) {
     if (toggleLadderRung(run, ladderCursor)) announceLadderCursor(run);
     return;
   }
-  renderLadderFrame();
+  renderLadderCanvas();
   announceLadderCursor(run);
 }
 
 function showLadderCursor(shown: boolean) {
   ladderCursorShown = shown;
-  renderLadderFrame();
+  renderLadderCanvas();
   if (shown && ladderRun && !isLocked(ladderRun) && ladderRun.ladder.cols > 1) {
     ladderCursor = moveRungCursor(ladderCursor, 0, 0, ladderRun.ladder.cols, ladderRun.ladder.rows);
     announceLadderCursor(ladderRun);
@@ -916,7 +823,7 @@ function animateLadderPath(col: number, ms: number): Promise<void> {
     const frame = (now: number) => {
       const t = Math.min(1, (now - start) / ms);
       ladderAnim = { col, t };
-      renderLadderFrame();
+      renderLadderCanvas();
       if (t < 1) requestAnimationFrame(frame);
       else {
         ladderAnim = null;
