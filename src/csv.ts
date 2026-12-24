@@ -85,8 +85,8 @@ const FORMULA_LEAD = /^[=+\-@\t\r]/;
 
 /**
  * A name with apostrophes of its own in front of a formula sign (`'+Kim`) looks like a
- * guarded one. A roster that holds such a name guards it too and says so in a third
- * header column. Without that mark, a pasted roster or an earlier export reads as before.
+ * guarded one, so every export guards it too. A roster that holds such a name says so in a
+ * third header column. Without that mark, a pasted roster or an earlier export reads as before.
  */
 const OWN_APOSTROPHE_LEAD = /^'+[=+\-@\t\r]/;
 const APOSTROPHES_GUARDED = "apostrophes-guarded";
@@ -160,7 +160,8 @@ function csvField(value: string): string {
 
 /** Neutralize CSV formula injection, then quote. The guard is reversed by {@link unguard}. */
 function guardField(value: string): string {
-  return csvField(FORMULA_LEAD.test(value) ? `'${value}` : value);
+  const guarded = FORMULA_LEAD.test(value) || OWN_APOSTROPHE_LEAD.test(value);
+  return csvField(guarded ? `'${value}` : value);
 }
 
 /**
@@ -241,8 +242,7 @@ export function participantsToCSV(participants: readonly Participant[]): string 
   const marked = participants.some((p) => OWN_APOSTROPHE_LEAD.test(p.name));
   const lines = [`name,cumulativeWins${marked ? `,${APOSTROPHES_GUARDED}` : ""}`];
   for (const p of participants) {
-    const name = OWN_APOSTROPHE_LEAD.test(p.name) ? csvField(`'${p.name}`) : guardField(p.name);
-    lines.push(`${name},${Math.max(0, p.cumulativeWins)}`);
+    lines.push(`${guardField(p.name)},${Math.max(0, p.cumulativeWins)}`);
   }
   return lines.join("\n");
 }

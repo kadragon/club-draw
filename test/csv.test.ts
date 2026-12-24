@@ -121,6 +121,20 @@ describe("CSV formula injection (export hardening)", () => {
     expect(csv.split("\n")[1]).toBe("'@cmd,'-2+3,2026-01-01");
   });
 
+  it("exports record names that differ only by an apostrophe as different values", () => {
+    const at = "2026-01-01";
+    const csv = recordsToCSV([
+      { prize: "+1", winner: "+Kim", at },
+      { prize: "'+1", winner: "'+Kim", at },
+      { prize: "'90s set", winner: "'tis Bob", at },
+    ]);
+    expect(csv.split("\n").slice(1)).toEqual([
+      "'+1,'+Kim,2026-01-01",
+      "''+1,''+Kim,2026-01-01",
+      "'90s set,'tis Bob,2026-01-01",
+    ]);
+  });
+
   it("leaves a legitimate apostrophe name untouched", () => {
     const ps: Participant[] = [{ id: "1", name: "'tis Bob", cumulativeWins: 0 }];
     expect(parseRoster(participantsToCSV(ps))).toEqual([{ name: "'tis Bob", cumulativeWins: 0 }]);
