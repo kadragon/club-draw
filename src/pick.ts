@@ -1,8 +1,8 @@
 import "./style.css";
+import type { Entry } from "./entries.js";
 import {
   type Claims,
   claimKey,
-  type Entry,
   fetchPickSession,
   type PickSession,
   pickErrorMessage,

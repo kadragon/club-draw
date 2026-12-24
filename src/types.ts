@@ -52,6 +52,11 @@ export interface SessionRef {
   adminToken: string;
   /** ISO timestamp once submissions are closed; null while still open. */
   closedAt: string | null;
+  /**
+   * Set when the round was reset or restored but the server could not delete its session:
+   * the handle is kept only to retry that delete. Its picks belong to the old round.
+   */
+  deleteOnly?: true;
 }
 
 /** Operator-tunable settings. (Base slot count is auto-derived; see effectiveBaseSlots.) */

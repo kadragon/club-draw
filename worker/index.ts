@@ -1,3 +1,4 @@
+import { type Entry, nameError } from "../src/entries";
 import { normalizePicks } from "../src/picks";
 
 /**
@@ -30,13 +31,8 @@ export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
 }
 
-/** Upper bounds on session size and field length; generous for a club, small enough to bound a request. */
-export const LIMITS = { participants: 2000, prizes: 500, idLength: 100, nameLength: 100 } as const;
-
-interface Entry {
-  id: string;
-  name: string;
-}
+/** Upper bounds on session size and id length; generous for a club, small enough to bound a request. */
+export const LIMITS = { participants: 2000, prizes: 500, idLength: 100 } as const;
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -82,9 +78,7 @@ function readEntries(v: unknown, max: number): Entry[] | null {
     const id = (item as Entry | null)?.id;
     const name = (item as Entry | null)?.name;
     if (typeof id !== "string" || id === "" || id.length > LIMITS.idLength) return null;
-    if (typeof name !== "string" || name.trim() === "" || name.length > LIMITS.nameLength) {
-      return null;
-    }
+    if (typeof name !== "string" || nameError(name) !== null) return null;
     if (seen.has(id)) return null;
     seen.add(id);
     out.push({ id, name });

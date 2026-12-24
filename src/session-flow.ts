@@ -8,13 +8,36 @@ import {
   countPickers,
   deleteSession,
   type FetchLike,
+  NAMES_LEFT_NOTICE,
   openSession,
   pullSnapshot,
   type SessionPayload,
   sessionDiscardWarning,
+  sessionErrorMessage,
 } from "./session.js";
 import type { AppState } from "./state.js";
 import type { SessionRef } from "./types.js";
+
+/**
+ * Run one operator step and return the text to show when it fails, null otherwise. An error
+ * that arrives after a reset or restore is the old round's and stays silent, except that of
+ * a delete: the names it should have erased are still on the server.
+ */
+export async function attemptStep(
+  state: AppState,
+  step: () => Promise<unknown>,
+): Promise<string | null> {
+  const { records } = state;
+  try {
+    await step();
+    return null;
+  } catch (err) {
+    // Only a delete can run on, or leave behind, a delete-only handle.
+    if (state.session?.deleteOnly) return `${sessionErrorMessage(err)} ${NAMES_LEFT_NOTICE}`;
+    // A reset or restore always starts a new records array.
+    return state.records === records ? sessionErrorMessage(err) : null;
+  }
+}
 
 /** What {@link openRound} needs from the caller while a draw may be running. */
 export interface OpenHooks {
@@ -121,6 +144,9 @@ export async function pullRound(
  * Erase the session from the server and drop its handle. Pulled picks stay: they are
  * local and the draw runs offline from them. "stale" when a reset or a new session took
  * over the handle meanwhile; it is then left alone. No request during a draw.
+ *
+ * Nothing on the server expires, and the handle holds the only token. When the request
+ * fails after a reset or restore dropped it, it comes back as a delete-only one.
  */
 export async function deleteRound(
   state: AppState,
@@ -129,7 +155,12 @@ export async function deleteRound(
   drawLocked: () => boolean,
 ): Promise<"deleted" | "stale" | "draw-locked"> {
   if (drawLocked()) return "draw-locked";
-  await deleteSession(fetchFn, session.id, session.adminToken);
+  try {
+    await deleteSession(fetchFn, session.id, session.adminToken);
+  } catch (err) {
+    state.session ??= { ...session, deleteOnly: true };
+    throw err;
+  }
   if (state.session !== session) return "stale";
   state.session = null;
   return "deleted";

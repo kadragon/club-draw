@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { NAME_MAX } from "../src/entries.js";
 import {
   buildSessionPayload,
   countPickers,
-  NAME_MAX,
   openSession,
   pickUrl,
   pullSnapshot,
@@ -35,6 +35,12 @@ describe("buildSessionPayload", () => {
       ok: false,
       error: "name-too-long",
     });
+    const long = makeParticipant("x".repeat(NAME_MAX + 1));
+    expect(buildSessionPayload([long], [makePrize(" ")])).toEqual({
+      ok: false,
+      error: "blank-name",
+    });
+    expect(buildSessionPayload([makeParticipant("x".repeat(100))], [z]).ok).toBe(true);
   });
 });
 

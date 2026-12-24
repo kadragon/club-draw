@@ -267,6 +267,12 @@ describe("loadState — preference mode fields", () => {
     expect(loadState().session).toBeNull();
   });
 
+  it("keeps a delete-only handle delete-only across a reload", () => {
+    const session = { id: "s1", adminToken: "t1", closedAt: null, deleteOnly: true as const };
+    put({ session });
+    expect(loadState().session).toEqual(session);
+  });
+
   it("keeps a session with no closedAt (still open)", () => {
     put({ session: { id: "s1", adminToken: "t1" } });
     expect(loadState().session).toEqual({ id: "s1", adminToken: "t1", closedAt: null });

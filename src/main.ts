@@ -23,6 +23,7 @@ import {
   type WinnerResult,
   wedgeAtPointer,
 } from "./draw.js";
+import { NAME_MAX } from "./entries.js";
 import {
   hasRung,
   LADDER_DENSITIES,
@@ -60,8 +61,15 @@ import {
 } from "./ladder-view.js";
 import { createMotionPreference } from "./motion.js";
 import { drawQr } from "./qr.js";
-import { buildSessionPayload, pickUrl, sessionErrorMessage } from "./session.js";
-import { closeRound, confirmDiscard, deleteRound, openRound, pullRound } from "./session-flow.js";
+import { buildSessionPayload, NAMES_LEFT_NOTICE, pickUrl } from "./session.js";
+import {
+  attemptStep,
+  closeRound,
+  confirmDiscard,
+  deleteRound,
+  openRound,
+  pullRound,
+} from "./session-flow.js";
 import { playFanfare, playTick, unlockAudio } from "./sound.js";
 import {
   type AppState,
@@ -389,13 +397,7 @@ function renderPrizes() {
       }
       state.prizes = state.prizes.filter((x) => x.id !== z.id);
       persist();
-      renderPrizes();
-      syncControls();
-      // The pool is prize-scoped, so changing WHICH prize is current is wheel
-      // geometry: without the rebuild the canvas would keep the deleted prize's
-      // pool while spin() draws from the next one. rebuildWheel also refreshes
-      // idle, which removing the last pending prize must do.
-      rebuildWheel();
+      renderPrizeChange();
     },
     (z) => {
       if (!showPools) return null;
@@ -470,24 +472,32 @@ function syncControls() {
   }
 }
 
+// Each step below re-renders what the one before it does, plus what it adds.
+
 /**
- * Re-render everything a roster change touches. The prize list carries per-prize
- * candidate counts under preference mode, so adding, removing or re-weighting a
- * participant changes it too — rendering only the roster leaves those badges stale.
+ * Re-render everything a prize change touches. The pool is prize-scoped, so changing
+ * WHICH prize is current is wheel geometry: without the rebuild the canvas would keep
+ * the old prize's pool while spin() draws from the next one. rebuildWheel comes last: it
+ * measures the canvas, which syncControls may just have shown, and it refreshes idle.
+ */
+function renderPrizeChange() {
+  renderPrizes();
+  syncControls();
+  rebuildWheel();
+}
+
+/**
+ * Re-render everything a roster change touches: the prize list carries per-prize
+ * candidate counts under preference mode, so its badges change too.
  */
 function renderRoster() {
   renderParticipants();
-  renderPrizes();
-  rebuildWheel();
-  syncControls();
+  renderPrizeChange();
 }
 
 function renderAll() {
-  renderParticipants();
-  renderPrizes();
+  renderRoster();
   renderRecords();
-  syncControls();
-  rebuildWheel();
   renderSession();
 }
 
@@ -979,30 +989,31 @@ function renderSession() {
   els.sessionLink.value = link;
   els.sessionToken.value = s.adminToken;
   // A closed session accepts nothing, so the QR would only invite failed submissions.
-  els.sessionQr.hidden = s.closedAt !== null;
-  if (s.closedAt === null && qrFor !== link) {
+  const open = s.closedAt === null && !s.deleteOnly;
+  els.sessionQr.hidden = !open;
+  if (open && qrFor !== link) {
     drawQr(els.sessionQr, link);
     qrFor = link;
   }
-  els.sessionClose.disabled = sessionBusy || s.closedAt !== null;
-  els.sessionPull.disabled = sessionBusy || s.closedAt === null;
+  els.sessionClose.disabled = sessionBusy || !open;
+  els.sessionPull.disabled = sessionBusy || s.closedAt === null || !!s.deleteOnly;
   els.sessionDelete.disabled = sessionBusy;
+  // After a reload the failure text is gone, but the names are still there.
+  if (s.deleteOnly && !els.sessionMsg.textContent) els.sessionMsg.textContent = NAMES_LEFT_NOTICE;
 }
 
 async function runSessionStep(step: () => Promise<void>) {
   if (sessionBusy) return;
-  const { records } = state;
+  const before = state.session;
   sessionBusy = true;
   renderSession();
-  try {
-    await step();
-  } catch (err) {
-    // A reset or restore always starts a new records array: the error is the old round's.
-    if (state.records === records) els.sessionMsg.textContent = sessionErrorMessage(err);
-  } finally {
-    sessionBusy = false;
-    renderSession();
-  }
+  const failure = await attemptStep(state, step);
+  sessionBusy = false;
+  if (failure !== null) els.sessionMsg.textContent = failure;
+  // A failed delete brought its handle back. Any other failure leaves nothing to save, and
+  // saving anyway would overwrite what another tab stored meanwhile.
+  if (state.session?.deleteOnly && state.session !== before) persist();
+  renderSession();
 }
 
 /**
@@ -1171,11 +1182,7 @@ els.zForm.addEventListener("submit", (e) => {
   els.zName.value = "";
   els.zName.focus();
   persist();
-  renderPrizes();
-  syncControls();
-  // Same reason as the delete path: a first/again-available prize changes the pool
-  // the wheel must show (and may permit idle drift again).
-  rebuildWheel();
+  renderPrizeChange();
 });
 
 /**
@@ -1297,7 +1304,7 @@ els.sessionOpen.addEventListener("click", () => {
       "no-participants": "참가자를 먼저 추가하세요.",
       "no-prizes": "상품을 먼저 추가하세요.",
       "blank-name": "이름이 빈 참가자·상품이 있습니다.",
-      "name-too-long": "100자를 넘는 이름이 있습니다.",
+      "name-too-long": `${NAME_MAX}자를 넘는 이름이 있습니다.`,
     }[built.error];
     return;
   }
@@ -1466,6 +1473,17 @@ els.resultCopy.addEventListener("click", async () => {
   }
 });
 
+/** After a reset or restore: clear what still shows the old round, then save and redraw. */
+function showNewRound() {
+  els.sessionMsg.textContent = "";
+  ladderRun = null;
+  els.overlay.hidden = true;
+  wheel.setHighlight(null); // drop any lingering reveal spotlight before rebuilding
+  closeResult(); // result modal may hold now-stale roster/records
+  persist();
+  renderAll();
+}
+
 els.resetSession.addEventListener("click", async () => {
   if (spinLocked()) return;
   if (
@@ -1477,13 +1495,7 @@ els.resetSession.addEventListener("click", async () => {
   )
     return;
   resetSessionState(state);
-  els.sessionMsg.textContent = "";
-  ladderRun = null;
-  els.overlay.hidden = true;
-  wheel.setHighlight(null); // drop any lingering reveal spotlight before rebuilding
-  closeResult(); // result modal may hold now-stale roster/records
-  persist();
-  renderAll();
+  showNewRound();
 });
 
 // ── Backup / Restore ─────────────────────────────────────────────────────────
@@ -1516,14 +1528,8 @@ async function applyRestore(token: string) {
   )
     return;
   applyBackupData(state, data);
-  els.sessionMsg.textContent = "";
-  ladderRun = null;
-  els.overlay.hidden = true;
-  wheel.setHighlight(null);
-  closeResult();
+  showNewRound();
   els.restoreText.value = "";
-  persist();
-  renderAll();
   els.status.textContent = `복원 완료 — 참가자 ${state.participants.length}명, 상품 ${state.prizes.length}개`;
 }
 

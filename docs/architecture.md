@@ -20,7 +20,7 @@ Vanilla TS SPA. 추첨 결과를 **먼저 결정**하고 원판은 연출만. �
 ```
 types.ts        도메인 모델만. 의존 없음.
    ↑
-picks.ts        MAX_PICKS·normalizePicks. types만 — Worker도 임포트.
+picks.ts entries.ts   MAX_PICKS·normalizePicks, 이름 규칙. Worker도 임포트.
    ↑
 draw.ts  ladder.ts  csv.ts  state.ts   순수 로직 / 영속화. DOM 의존 없음(ladder → draw.randomBelow, csv → state.normalizeWins).
    ↑                ↑
@@ -35,7 +35,7 @@ wheel.ts ladder-view.ts confetti.ts sound.ts motion.ts qr.ts   ui.ts
    ↑                                              ↑
 main.ts   운영자 DOM 배선 + 오케스트레이션.      pick.ts   참가자 DOM 배선.
 
-worker/index.ts  →  src/picks.ts   (이 한 방향만. Worker는 브라우저 모듈을 임포트하지 않음)
+worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker는 브라우저 모듈을 임포트하지 않음)
 ```
 
 규칙: 화살표 거꾸로 의존 금지. `draw.ts`/`csv.ts`/`picks.ts`는 `window`/`document`/Canvas를
@@ -49,13 +49,14 @@ worker/index.ts  →  src/picks.ts   (이 한 방향만. Worker는 브라우저 
 |------|------|-------|
 | `src/types.ts` | 도메인 인터페이스(Participant·Prize·Settings·DrawMode·PicksMap·SessionRef·Wheel…) | — |
 | `src/picks.ts` | `MAX_PICKS`·`normalizePicks`(중복 제거 → 미지 id 거부 → 개수 상한) | ✅ 테스트됨 |
+| `src/entries.ts` | 세션 API가 주고받는 명단·상품 항목(`Entry`)과 이름 규칙(`NAME_MAX`·`nameError`). 운영자 화면과 Worker 공용 | ✅ 테스트됨 |
 | `src/draw.ts` | `selectWinner`(crypto 가중 추첨)·`candidatesFor`(모드별 후보·폴백)·`buildWheel`·`computeTargetRotation`·`wedgeAtPointer` | ✅ 테스트됨 |
 | `src/ladder.ts` | 사다리 코어: `canPlaceRung`·`toggleRung`·`generateRungs`(밀도 3단계)·`traceLadder`·`shuffleSlots`(잠금 시 결정)·배치(`placeAt`·`fillRandom`) | ✅ 테스트됨 |
 | `src/ladder-run.ts` | 사다리 한 판(`LadderRun`)의 생성·동기화·상태 전이: 편집(`setSlot`·`fillSlots`·`toggleRunRung`·`regenerateRungs`) → `lockRun`(추첨 1회) → `revealAt`. 잠금 후 편집·재추첨 거부는 여기서만 판정, 필드는 호출자에게 읽기 전용. 조회 `playerAt`·`prizeAt` | ✅ 테스트됨 |
 | `src/csv.ts` | `parseRoster`·`recordsToCSV` | ✅ 테스트됨 |
 | `src/state.ts` | localStorage 로드/저장(`club-draw:v1`), 부분/손상 페이로드 허용, `picks`·`session` 필드, 리셋·백업 복원, 누적 당첨 정규화 `normalizeWins`(모든 입력 경로 공용) | ✅ |
 | `src/session.ts` | 운영자 API 클라이언트(`openSession`·`closeSession`·`pullSnapshot`·`deleteSession`), 페이로드 빌드·에러 메시지 | ✅ 테스트됨 |
-| `src/session-flow.ts` | 세션 단계(`openRound`·`closeRound`·`pullRound`·`deleteRound`)의 요청 → `AppState` 반영, 초기화·복원 확인(`confirmDiscard`). 응답을 기다리는 동안 초기화·복원·추첨이 끼어들었는지 여기서 재확인하고(추첨 중이면 후보 변경·요청을 추첨이 끝날 때까지 미루거나 거절), 저장·렌더·문구는 `main.ts` | ✅ 테스트됨 |
+| `src/session-flow.ts` | 세션 단계(`openRound`·`closeRound`·`pullRound`·`deleteRound`)의 요청 → `AppState` 반영, 초기화·복원 확인(`confirmDiscard`), 실패를 알릴지 판정(`attemptStep`). 응답을 기다리는 동안 초기화·복원·추첨이 끼어들었는지 여기서 재확인하고(추첨 중이면 후보 변경·요청을 추첨이 끝날 때까지 미루거나 거절), 저장·렌더·문구는 `main.ts` | ✅ 테스트됨 |
 | `src/pick-client.ts` | 참가자 API 클라이언트, claim 토큰 저장 키(`club-draw:pick:{sessionId}`) | ✅ 테스트됨 |
 | `src/wheel.ts` | Canvas 렌더. 3시 기준 → `canvasAngle = φ − π/2` | 브라우저 |
 | `src/ladder-view.ts` | 사다리 Canvas 렌더(계산된 path만 그림), `rungAt` hit-test, `moveRungCursor` 키보드 가로줄 커서, `polylinePrefix` 경로 애니메이션, `createLadderScene` 뷰 모델(라벨·색·가림막·공개 경로 base + 이동 중 경로·커서 오버레이; base는 `LadderRunState` 필드·명부 참조가 바뀔 때만 재생성, 배열 readonly) | 브라우저(기하·뷰 모델 테스트됨) |

@@ -119,6 +119,7 @@ function readSession(v: unknown): SessionRef | null {
     id,
     adminToken: typeof v.adminToken === "string" ? v.adminToken : "",
     closedAt: typeof v.closedAt === "string" ? v.closedAt : null,
+    ...(v.deleteOnly === true ? { deleteOnly: true } : {}),
   };
 }
 
@@ -225,11 +226,19 @@ export function canDeleteParticipant(
 }
 
 /**
+ * Drop what belongs to the round that ends with a reset or restore. A stale session or
+ * snapshot would keep feeding its picks into the next round. `records` must be a new
+ * array, not an emptied one: session-flow.ts detects a round change by it.
+ */
+function endRound(state: AppState): void {
+  state.records = [];
+  state.picks = {};
+  state.session = null;
+}
+
+/**
  * Clear per-session draw results in place: winners return to the wheel, prizes
  * become undrawn, records empty. Roster, prizes, carry-over, and settings stay.
- * The preference snapshot and session handle go too — they belong to the round
- * being reset, and a stale session would keep feeding its picks into the next one.
- * `records` must be a new array, not an emptied one: `openRound` detects a reset by it.
  */
 export function resetSessionState(state: AppState): void {
   for (const p of state.participants) p.excluded = false;
@@ -237,9 +246,7 @@ export function resetSessionState(state: AppState): void {
     z.drawn = false;
     z.winnerId = undefined;
   }
-  state.records = [];
-  state.picks = {};
-  state.session = null;
+  endRound(state);
 }
 
 /**
@@ -256,9 +263,7 @@ export function applyBackupData(
 ): void {
   state.participants = data.participants.map((p) => makeParticipant(p.name, p.cumulativeWins));
   state.prizes = data.prizes.map((z) => makePrize(z.name));
-  state.records = [];
-  state.picks = {};
-  state.session = null;
+  endRound(state);
 }
 
 /**
