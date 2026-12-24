@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FetchLike, SessionPayload } from "../src/session.js";
 import {
+  attemptStep,
   closeRound,
   confirmDiscard,
   deleteRound,
@@ -278,6 +279,56 @@ describe("deleteRound", () => {
       code: "unauthorized",
     });
     expect(state.session).toBe(s);
+  });
+});
+
+describe("attemptStep", () => {
+  const boom: [number, unknown] = [500, { error: "boom" }];
+
+  it("passes a finished step and words an ordinary failure", async () => {
+    const s = handle();
+    const state = { ...appState(), session: s };
+    expect(await attemptStep(state, async () => {})).toBeNull();
+    const { fetchFn } = server([boom]);
+    expect(await attemptStep(state, () => closeRound(fetchFn, s, free))).toBe(
+      "서버 오류 (500 boom)",
+    );
+  });
+
+  it.each([
+    ["reset", resetSessionState],
+    ["restore", restoreBackup],
+  ])("reports a delete that fails after a %s and keeps the handle to retry", async (_, drop) => {
+    const s = handle();
+    const state: AppState = { ...appState(), session: s };
+    const late = server([boom], () => drop(state));
+    const failure = await attemptStep(state, () => deleteRound(state, late.fetchFn, s, free));
+    expect(failure).toContain("서버 오류 (500 boom)");
+    expect(failure).toContain("이름이 서버에 남아 있습니다");
+    expect(state.session).toEqual({ ...s, deleteOnly: true });
+
+    const kept = state.session!;
+    const again = server([boom, [200, { deleted: true }]]);
+    const retry = () => deleteRound(state, again.fetchFn, kept, free);
+    expect(await attemptStep(state, retry)).toContain("이름이 서버에 남아 있습니다");
+    expect(state.session).toBe(kept);
+    expect(await attemptStep(state, retry)).toBeNull();
+    expect(state.session).toBeNull();
+  });
+
+  it("stays silent when an open, close or pull fails after a reset", async () => {
+    const s = handle();
+    const steps: ((state: AppState, fetchFn: FetchLike) => Promise<unknown>)[] = [
+      (state, fetchFn) => openRound(state, fetchFn, payload, idle()),
+      (_, fetchFn) => closeRound(fetchFn, s, free),
+      (state, fetchFn) => pullRound(state, fetchFn, s, free),
+    ];
+    for (const step of steps) {
+      const state: AppState = { ...appState(), session: s };
+      const { fetchFn } = server([boom], () => resetSessionState(state));
+      expect(await attemptStep(state, () => step(state, fetchFn))).toBeNull();
+      expect(state.session).toBeNull();
+    }
   });
 });
 

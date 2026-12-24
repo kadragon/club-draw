@@ -60,8 +60,15 @@ import {
 } from "./ladder-view.js";
 import { createMotionPreference } from "./motion.js";
 import { drawQr } from "./qr.js";
-import { buildSessionPayload, pickUrl, sessionErrorMessage } from "./session.js";
-import { closeRound, confirmDiscard, deleteRound, openRound, pullRound } from "./session-flow.js";
+import { buildSessionPayload, NAMES_LEFT_NOTICE, pickUrl } from "./session.js";
+import {
+  attemptStep,
+  closeRound,
+  confirmDiscard,
+  deleteRound,
+  openRound,
+  pullRound,
+} from "./session-flow.js";
 import { playFanfare, playTick, unlockAudio } from "./sound.js";
 import {
   type AppState,
@@ -979,30 +986,30 @@ function renderSession() {
   els.sessionLink.value = link;
   els.sessionToken.value = s.adminToken;
   // A closed session accepts nothing, so the QR would only invite failed submissions.
-  els.sessionQr.hidden = s.closedAt !== null;
-  if (s.closedAt === null && qrFor !== link) {
+  const open = s.closedAt === null && !s.deleteOnly;
+  els.sessionQr.hidden = !open;
+  if (open && qrFor !== link) {
     drawQr(els.sessionQr, link);
     qrFor = link;
   }
-  els.sessionClose.disabled = sessionBusy || s.closedAt !== null;
-  els.sessionPull.disabled = sessionBusy || s.closedAt === null;
+  els.sessionClose.disabled = sessionBusy || !open;
+  els.sessionPull.disabled = sessionBusy || s.closedAt === null || !!s.deleteOnly;
   els.sessionDelete.disabled = sessionBusy;
+  // After a reload the failure text is gone, but the names are still there.
+  if (s.deleteOnly && !els.sessionMsg.textContent) els.sessionMsg.textContent = NAMES_LEFT_NOTICE;
 }
 
 async function runSessionStep(step: () => Promise<void>) {
   if (sessionBusy) return;
-  const { records } = state;
   sessionBusy = true;
   renderSession();
-  try {
-    await step();
-  } catch (err) {
-    // A reset or restore always starts a new records array: the error is the old round's.
-    if (state.records === records) els.sessionMsg.textContent = sessionErrorMessage(err);
-  } finally {
-    sessionBusy = false;
-    renderSession();
+  const failure = await attemptStep(state, step);
+  sessionBusy = false;
+  if (failure !== null) {
+    persist(); // a failed delete can bring its handle back
+    els.sessionMsg.textContent = failure;
   }
+  renderSession();
 }
 
 /**

@@ -158,6 +158,10 @@ export function sessionDiscardWarning(session: SessionRef | null): string {
   return ` 주의:${open} 계속하면 운영자 토큰이 지워져 서버 세션을 마감·삭제할 수 없습니다. 먼저 '서버에서 세션 삭제'를 권장합니다.`;
 }
 
+/** Shown while a dropped session could not be deleted (`SessionRef.deleteOnly`). */
+export const NAMES_LEFT_NOTICE =
+  "지난 세션의 참가자 이름이 서버에 남아 있습니다. '서버에서 세션 삭제'를 다시 눌러 주세요.";
+
 /** Operator-facing Korean text for an API failure. */
 export function sessionErrorMessage(err: unknown): string {
   if (!(err instanceof SessionApiError)) return "알 수 없는 오류가 발생했습니다.";

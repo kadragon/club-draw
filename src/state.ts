@@ -119,6 +119,7 @@ function readSession(v: unknown): SessionRef | null {
     id,
     adminToken: typeof v.adminToken === "string" ? v.adminToken : "",
     closedAt: typeof v.closedAt === "string" ? v.closedAt : null,
+    ...(v.deleteOnly === true ? { deleteOnly: true } : {}),
   };
 }
 
