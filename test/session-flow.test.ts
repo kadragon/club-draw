@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FetchLike, SessionPayload } from "../src/session.js";
-import { closeRound, deleteRound, openRound, pullRound } from "../src/session-flow.js";
+import {
+  closeRound,
+  confirmDiscard,
+  deleteRound,
+  openRound,
+  pullRound,
+} from "../src/session-flow.js";
 import { type AppState, applyBackupData, defaultState, resetSessionState } from "../src/state.js";
 import type { SessionRef } from "../src/types.js";
 
@@ -272,5 +278,54 @@ describe("deleteRound", () => {
       code: "unauthorized",
     });
     expect(state.session).toBe(s);
+  });
+});
+
+describe("confirmDiscard", () => {
+  /** Answers yes unless `answers` says otherwise; `meanwhile` runs while the first prompt is open. */
+  function operator(meanwhile: () => void = () => {}, answers: boolean[] = []) {
+    const warnings: string[] = [];
+    const ask = async (warning: string) => {
+      warnings.push(warning);
+      if (warnings.length === 1) meanwhile();
+      return answers[warnings.length - 1] ?? true;
+    };
+    return { ask, warnings };
+  }
+
+  it("asks once when the session stays the same", async () => {
+    const state = { ...appState(), session: handle() };
+    const { ask, warnings } = operator();
+    expect(await confirmDiscard(state, ask)).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("운영자 토큰");
+  });
+
+  it("asks again with the token warning when a session arrives meanwhile", async () => {
+    const state = appState();
+    const { ask, warnings } = operator(() => {
+      state.session = handle();
+    });
+    expect(await confirmDiscard(state, ask)).toBe(true);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toBe("");
+    expect(warnings[1]).toContain("운영자 토큰");
+  });
+
+  it("stops when the second prompt is declined", async () => {
+    const state = appState();
+    const { ask } = operator(() => {
+      state.session = handle();
+    }, [true, false]);
+    expect(await confirmDiscard(state, ask)).toBe(false);
+  });
+
+  it("does not ask again when the session was deleted meanwhile", async () => {
+    const state: AppState = { ...appState(), session: handle(CLOSED_AT) };
+    const { ask, warnings } = operator(() => {
+      state.session = null;
+    });
+    expect(await confirmDiscard(state, ask)).toBe(true);
+    expect(warnings).toHaveLength(1);
   });
 });

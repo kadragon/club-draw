@@ -11,6 +11,7 @@ import {
   openSession,
   pullSnapshot,
   type SessionPayload,
+  sessionDiscardWarning,
 } from "./session.js";
 import type { AppState } from "./state.js";
 import type { SessionRef } from "./types.js";
@@ -132,4 +133,20 @@ export async function deleteRound(
   if (state.session !== session) return "stale";
   state.session = null;
   return "deleted";
+}
+
+/**
+ * Ask before an action that drops the session handle (reset, restore). `ask` gets the
+ * token warning for the current session. A session that arrives while the prompt is open
+ * was not in that warning, so the operator is asked again before its token is dropped.
+ */
+export async function confirmDiscard(
+  state: AppState,
+  ask: (warning: string) => Promise<boolean>,
+): Promise<boolean> {
+  for (;;) {
+    const shown = state.session;
+    if (!(await ask(sessionDiscardWarning(shown)))) return false;
+    if (state.session === null || state.session === shown) return true;
+  }
 }
