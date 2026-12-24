@@ -167,17 +167,18 @@ const HEADER_RE = /^\s*name\s*$/i;
  * Parse a pasted roster or imported CSV into rows.
  *
  * Accepts one entry per record as `name` or `name,cumulativeWins`. Blank records
- * are skipped; a leading `name[,...]` header is ignored. Missing/non-numeric/negative
+ * are skipped; a `name[,...]` header on the first non-blank record is ignored. Missing/non-numeric/negative
  * cumulative values default to 0. A formula-guard apostrophe (see export) is reversed.
  */
 export function parseRoster(text: string): RosterRow[] {
   const rows: RosterRow[] = [];
-  const records = parseCsv(text);
-  for (let r = 0; r < records.length; r++) {
-    const fields = records[r]!;
+  let first = true;
+  for (const fields of parseCsv(text)) {
     const rawName = (fields[0] ?? "").trim();
     if (rawName === "" && (fields[1] ?? "").trim() === "") continue; // blank record
-    if (r === 0 && HEADER_RE.test(fields[0]?.trim() ?? "")) continue; // header row
+    const isHeader = first && HEADER_RE.test(rawName);
+    first = false;
+    if (isHeader) continue;
     const name = unguard(rawName).trim();
     if (name === "") continue;
     rows.push({ name, cumulativeWins: normalizeWins(Number((fields[1] ?? "").trim())) });

@@ -30,6 +30,20 @@ describe("parseRoster", () => {
     ]);
   });
 
+  it("ignores a header that follows blank records", () => {
+    expect(parseRoster("\n , \nname,cumulativeWins\nKim,1")).toEqual([
+      { name: "Kim", cumulativeWins: 1 },
+    ]);
+  });
+
+  it("imports a person called name on any later record", () => {
+    expect(parseRoster("\nname,cumulativeWins\nname,2\nKim\nname")).toEqual([
+      { name: "name", cumulativeWins: 2 },
+      { name: "Kim", cumulativeWins: 0 },
+      { name: "name", cumulativeWins: 0 },
+    ]);
+  });
+
   it("defaults non-numeric or negative cumulative to 0", () => {
     expect(parseRoster("Alice,foo\nBob,-4")).toEqual([
       { name: "Alice", cumulativeWins: 0 },
