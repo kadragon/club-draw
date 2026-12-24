@@ -1004,14 +1004,15 @@ function renderSession() {
 
 async function runSessionStep(step: () => Promise<void>) {
   if (sessionBusy) return;
+  const before = state.session;
   sessionBusy = true;
   renderSession();
   const failure = await attemptStep(state, step);
   sessionBusy = false;
-  if (failure !== null) {
-    persist(); // a failed delete can bring its handle back
-    els.sessionMsg.textContent = failure;
-  }
+  if (failure !== null) els.sessionMsg.textContent = failure;
+  // A failed delete brought its handle back. Any other failure leaves nothing to save, and
+  // saving anyway would overwrite what another tab stored meanwhile.
+  if (state.session?.deleteOnly && state.session !== before) persist();
   renderSession();
 }
 
