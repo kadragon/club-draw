@@ -77,6 +77,7 @@ import {
   loadState,
   makeParticipant,
   makePrize,
+  normalizeWins,
   recordWin,
   resetSessionState,
   SPIN_MS_MAX,
@@ -1118,8 +1119,7 @@ els.pForm.addEventListener("submit", (e) => {
   if (spinLocked()) return;
   const name = els.pName.value.trim();
   if (!name) return;
-  const wins = Math.max(0, Math.floor(Number(els.pWins.value) || 0));
-  state.participants.push(makeParticipant(name, wins));
+  state.participants.push(makeParticipant(name, normalizeWins(Number(els.pWins.value))));
   els.pName.value = "";
   els.pWins.value = "0";
   els.pName.focus();

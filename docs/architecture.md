@@ -22,7 +22,7 @@ types.ts        도메인 모델만. 의존 없음.
    ↑
 picks.ts        MAX_PICKS·normalizePicks. types만 — Worker도 임포트.
    ↑
-draw.ts  ladder.ts  csv.ts  state.ts   순수 로직 / 영속화. DOM 의존 없음(ladder → draw.randomBelow).
+draw.ts  ladder.ts  csv.ts  state.ts   순수 로직 / 영속화. DOM 의존 없음(ladder → draw.randomBelow, csv → state.normalizeWins).
    ↑                ↑
    │            ladder-run.ts   사다리 한 판의 상태 전이. ladder·draw만 사용, DOM 의존 없음.
    │                ↑
@@ -53,7 +53,7 @@ worker/index.ts  →  src/picks.ts   (이 한 방향만. Worker는 브라우저 
 | `src/ladder.ts` | 사다리 코어: `canPlaceRung`·`toggleRung`·`generateRungs`(밀도 3단계)·`traceLadder`·`shuffleSlots`(잠금 시 결정)·배치(`placeAt`·`fillRandom`) | ✅ 테스트됨 |
 | `src/ladder-run.ts` | 사다리 한 판(`LadderRun`)의 생성·동기화·상태 전이: 편집(`setSlot`·`fillSlots`·`toggleRunRung`·`regenerateRungs`) → `lockRun`(추첨 1회) → `revealAt`. 잠금 후 편집·재추첨 거부는 여기서만 판정, 필드는 호출자에게 읽기 전용. 조회 `playerAt`·`prizeAt` | ✅ 테스트됨 |
 | `src/csv.ts` | `parseRoster`·`recordsToCSV` | ✅ 테스트됨 |
-| `src/state.ts` | localStorage 로드/저장(`club-draw:v1`), 부분/손상 페이로드 허용, `picks`·`session` 필드, 리셋·백업 복원 | ✅ |
+| `src/state.ts` | localStorage 로드/저장(`club-draw:v1`), 부분/손상 페이로드 허용, `picks`·`session` 필드, 리셋·백업 복원, 누적 당첨 정규화 `normalizeWins`(모든 입력 경로 공용) | ✅ |
 | `src/session.ts` | 운영자 API 클라이언트(`openSession`·`closeSession`·`pullSnapshot`·`deleteSession`), 페이로드 빌드·에러 메시지 | ✅ 테스트됨 |
 | `src/session-flow.ts` | 세션 단계(`openRound`·`closeRound`·`pullRound`·`deleteRound`)의 요청 → `AppState` 반영. 응답을 기다리는 동안 초기화·복원·추첨이 끼어들었는지 여기서 재확인하고, 저장·렌더·문구는 `main.ts` | ✅ 테스트됨 |
 | `src/pick-client.ts` | 참가자 API 클라이언트, claim 토큰 저장 키(`club-draw:pick:{sessionId}`) | ✅ 테스트됨 |

@@ -177,6 +177,10 @@ describe("normalizeWins", () => {
   it("passes a non-negative integer through", () => {
     expect(normalizeWins(4)).toBe(4);
   });
+
+  it("treats an infinite count as junk, not as the heaviest handicap", () => {
+    expect(normalizeWins(Number.POSITIVE_INFINITY)).toBe(0);
+  });
 });
 
 describe("setParticipantWins", () => {

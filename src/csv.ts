@@ -1,3 +1,4 @@
+import { normalizeWins } from "./state.js";
 import type { DrawRecord, Participant, Prize } from "./types.js";
 
 // ── Backup / Restore ──────────────────────────────────────────────────────────
@@ -50,11 +51,10 @@ export function decodeBackup(token: string): BackupData {
   return {
     participants: participants
       .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null)
-      .map((p) => {
-        const name = String(p.name ?? "").trim();
-        const n = Number(p.cumulativeWins);
-        return { name, cumulativeWins: Math.max(0, Math.floor(Number.isFinite(n) ? n : 0)) };
-      })
+      .map((p) => ({
+        name: String(p.name ?? "").trim(),
+        cumulativeWins: normalizeWins(Number(p.cumulativeWins)),
+      }))
       .filter((p) => p.name !== ""),
     prizes: prizes
       .filter((z): z is Record<string, unknown> => typeof z === "object" && z !== null)
@@ -180,8 +180,7 @@ export function parseRoster(text: string): RosterRow[] {
     if (r === 0 && HEADER_RE.test(fields[0]?.trim() ?? "")) continue; // header row
     const name = unguard(rawName).trim();
     if (name === "") continue;
-    const n = Number((fields[1] ?? "").trim());
-    rows.push({ name, cumulativeWins: Number.isFinite(n) && n > 0 ? Math.floor(n) : 0 });
+    rows.push({ name, cumulativeWins: normalizeWins(Number((fields[1] ?? "").trim())) });
   }
   return rows;
 }

@@ -47,10 +47,11 @@ export function clampSpinMs(ms: number): number {
  *
  * A negative value would invert `slotsFor` (max(1, base − wins)) and raise the
  * participant's odds instead of lowering them; NaN would poison the wheel layout.
- * Single source for the persisted-payload sanitizer and the inline editor.
+ * Single source for every way a count gets in: the add form, the inline editor, roster
+ * CSV, backup restore and the persisted payload.
  */
 export function normalizeWins(v: number): number {
-  return Math.max(0, Math.floor(Number(v) || 0));
+  return Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
 }
 
 /**
