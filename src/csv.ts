@@ -86,7 +86,8 @@ const FORMULA_LEAD = /^[=+\-@\t\r]/;
 /**
  * A name with apostrophes of its own in front of a formula sign (`'+Kim`) looks like a
  * guarded one, so every export guards it too. A roster that holds such a name says so in a
- * third header column. Without that mark, a pasted roster or an earlier export reads as before.
+ * third header column, which stays empty in the rows. Without that mark, a pasted roster or an
+ * earlier export reads as before.
  */
 const OWN_APOSTROPHE_LEAD = /^'+[=+\-@\t\r]/;
 const APOSTROPHES_GUARDED = "apostrophes-guarded";
@@ -242,7 +243,7 @@ export function participantsToCSV(participants: readonly Participant[]): string 
   const marked = participants.some((p) => OWN_APOSTROPHE_LEAD.test(p.name));
   const lines = [`name,cumulativeWins${marked ? `,${APOSTROPHES_GUARDED}` : ""}`];
   for (const p of participants) {
-    lines.push(`${guardField(p.name)},${Math.max(0, p.cumulativeWins)}`);
+    lines.push(`${guardField(p.name)},${Math.max(0, p.cumulativeWins)}${marked ? "," : ""}`);
   }
   return lines.join("\n");
 }

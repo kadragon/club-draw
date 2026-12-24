@@ -97,8 +97,16 @@ describe("CSV formula injection (export hardening)", () => {
     const names = ["+Kim", "'+Kim", "''+Kim"];
     const ps: Participant[] = names.map((name) => ({ id: name, name, cumulativeWins: 0 }));
     const csv = participantsToCSV(ps);
-    expect(csv.split("\n").slice(1)).toEqual(["'+Kim,0", "''+Kim,0", "'''+Kim,0"]);
+    expect(csv.split("\n").slice(1)).toEqual(["'+Kim,0,", "''+Kim,0,", "'''+Kim,0,"]);
     expect(parseRoster(csv).map((r) => r.name)).toEqual(names);
+  });
+
+  it("reads a marked export from before its rows had a third field", () => {
+    const csv = "name,cumulativeWins,apostrophes-guarded\n'+Kim,0\n''+Kim,2";
+    expect(parseRoster(csv)).toEqual([
+      { name: "+Kim", cumulativeWins: 0 },
+      { name: "'+Kim", cumulativeWins: 2 },
+    ]);
   });
 
   it("reads a pasted roster or an earlier export without dropping a second apostrophe", () => {
