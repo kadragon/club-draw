@@ -991,16 +991,14 @@ function renderSession() {
 
 async function runSessionStep(step: () => Promise<void>) {
   if (sessionBusy) return;
-  const held = state.session;
+  const { records } = state;
   sessionBusy = true;
   renderSession();
   try {
     await step();
   } catch (err) {
-    // A reset or restore dropped the handle meanwhile: the error belongs to the old round.
-    if (held === null || state.session === held) {
-      els.sessionMsg.textContent = sessionErrorMessage(err);
-    }
+    // A reset or restore always starts a new records array: the error is the old round's.
+    if (state.records === records) els.sessionMsg.textContent = sessionErrorMessage(err);
   } finally {
     sessionBusy = false;
     renderSession();
