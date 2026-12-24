@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { LadderRunState } from "../src/ladder-run.js";
 import {
   type LadderPath,
-  type LadderRunState,
   type LadderViewModel,
   labelRotates,
   ladderBaseFresh,
