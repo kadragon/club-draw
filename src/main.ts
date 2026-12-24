@@ -397,13 +397,7 @@ function renderPrizes() {
       }
       state.prizes = state.prizes.filter((x) => x.id !== z.id);
       persist();
-      renderPrizes();
-      syncControls();
-      // The pool is prize-scoped, so changing WHICH prize is current is wheel
-      // geometry: without the rebuild the canvas would keep the deleted prize's
-      // pool while spin() draws from the next one. rebuildWheel also refreshes
-      // idle, which removing the last pending prize must do.
-      rebuildWheel();
+      renderPrizeChange();
     },
     (z) => {
       if (!showPools) return null;
@@ -478,24 +472,32 @@ function syncControls() {
   }
 }
 
+// Each step below re-renders what the one before it does, plus what it adds.
+
 /**
- * Re-render everything a roster change touches. The prize list carries per-prize
- * candidate counts under preference mode, so adding, removing or re-weighting a
- * participant changes it too — rendering only the roster leaves those badges stale.
+ * Re-render everything a prize change touches. The pool is prize-scoped, so changing
+ * WHICH prize is current is wheel geometry: without the rebuild the canvas would keep
+ * the old prize's pool while spin() draws from the next one. rebuildWheel comes last: it
+ * measures the canvas, which syncControls may just have shown, and it refreshes idle.
+ */
+function renderPrizeChange() {
+  renderPrizes();
+  syncControls();
+  rebuildWheel();
+}
+
+/**
+ * Re-render everything a roster change touches: the prize list carries per-prize
+ * candidate counts under preference mode, so its badges change too.
  */
 function renderRoster() {
   renderParticipants();
-  renderPrizes();
-  rebuildWheel();
-  syncControls();
+  renderPrizeChange();
 }
 
 function renderAll() {
-  renderParticipants();
-  renderPrizes();
+  renderRoster();
   renderRecords();
-  syncControls();
-  rebuildWheel();
   renderSession();
 }
 
@@ -1179,11 +1181,7 @@ els.zForm.addEventListener("submit", (e) => {
   els.zName.value = "";
   els.zName.focus();
   persist();
-  renderPrizes();
-  syncControls();
-  // Same reason as the delete path: a first/again-available prize changes the pool
-  // the wheel must show (and may permit idle drift again).
-  rebuildWheel();
+  renderPrizeChange();
 });
 
 /**
