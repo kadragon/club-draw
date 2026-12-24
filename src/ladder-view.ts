@@ -1,8 +1,9 @@
-// Canvas renderer for the ladder. Draws a precomputed model only — it never traces,
-// shuffles or decides anything, so what it shows is exactly what ladder.ts resolved.
+// Canvas renderer for the ladder. Shows a run as it is — it never traces, shuffles or
+// decides anything, so what it draws is exactly what ladder-run.ts resolved.
 
 import type { Ladder, PathPoint, Rung } from "./ladder.js";
-import type { LadderRunState } from "./ladder-run.js";
+import { isLocked, type LadderRunState, playerAt } from "./ladder-run.js";
+import type { Participant } from "./types.js";
 import { LABEL_INK, PALETTE } from "./wheel.js";
 
 const FONT = '"Pretendard Variable", system-ui, sans-serif';
@@ -44,8 +45,11 @@ export interface LadderViewModel {
 }
 
 export interface LadderView {
-  setModel(model: LadderViewModel | null): void;
-  render(): void;
+  /**
+   * Draw the run, or the empty-ladder hint for null. Call it for every change, animation
+   * frames included: what did not change since the last call is reused.
+   */
+  draw(run: LadderRunState | null, roster: readonly Participant[], overlay: LadderOverlay): void;
 }
 
 export interface LadderLayout {
@@ -116,41 +120,59 @@ export interface LadderAnim {
   t: number;
 }
 
-/** What changes between frames on top of the cached static model. */
+/** What changes between frames without the run changing. */
 export interface LadderOverlay {
+  /** The path in flight, or null when none is playing. */
   anim: LadderAnim | null;
   /** The focused rung cursor, or null when the canvas does not show one. */
   cursor: Rung | null;
-  /** Locked ladders take no edits, so no cursor is drawn. */
-  locked: boolean;
 }
 
-/**
- * One animation frame: the static `base` (built once per full render) plus the
- * overlay — the path in flight (`pathAt[anim.col]` at progress `anim.t`) and,
- * before lock, the rung cursor clamped to the grid. Never mutates its inputs.
- */
-export function ladderFrame(
-  base: LadderViewModel,
-  pathAt: readonly LadderPath[],
-  { anim, cursor, locked }: LadderOverlay,
-): LadderViewModel {
-  const moving = anim && anim.t > 0 ? pathAt[anim.col] : undefined;
-  const { cols, rows } = base.ladder;
+/** Palette slot per participant id: the roster position, so a player keeps one color. */
+export const rosterColors = (roster: readonly Participant[]): Map<string, number> =>
+  new Map(roster.map((p, i) => [p.id, i]));
+
+/** The view model minus the overlay, plus every start column's path, revealed or not. */
+interface SceneBase {
+  /** Copy of the run the base was built from: a run is updated in place, its fields are not. */
+  source: LadderRunState;
+  roster: readonly Participant[];
+  model: LadderViewModel;
+  pathAt: readonly LadderPath[];
+}
+
+function buildBase(run: LadderRunState, roster: readonly Participant[]): SceneBase {
+  const colors = rosterColors(roster);
+  const colorOf = (id: string | null | undefined) => (id == null ? undefined : colors.get(id)) ?? 0;
+  const prizeName = new Map(run.prizes.map((z) => [z.id, z.name]));
+  // Pre-lock nothing is revealed or animating, so there is no path to draw.
+  const traces = run.traces ?? [];
+  const reached = new Set(traces.filter((_, c) => run.revealed[c]).map((t) => t.endCol));
+  const pathAt = traces.map((t, c) => ({ points: t.path, color: colorOf(run.placement[c]) }));
   return {
-    ...base,
-    paths: anim && moving ? [...base.paths, { ...moving, progress: anim.t }] : base.paths,
-    cursor: cursor && !locked && cols > 1 ? moveRungCursor(cursor, 0, 0, cols, rows) : null,
+    source: { ...run },
+    roster,
+    pathAt,
+    model: {
+      ladder: run.ladder,
+      top: run.players.map((_, c) => {
+        const p = playerAt(run, c);
+        return p ? { name: p.name, color: colorOf(p.id) } : null;
+      }),
+      bottom: run.players.map((_, c) => {
+        const id = run.slots?.[c] ?? null;
+        return {
+          covered: !reached.has(c),
+          prize: id === null ? null : (prizeName.get(id) ?? null),
+        };
+      }),
+      paths: pathAt.filter((_, c) => run.revealed[c]).map((p) => ({ ...p, progress: 1 })),
+    },
   };
 }
 
-/** Every reference a frame base was built from: the run's fields plus the roster (colors). */
-export interface LadderBaseKey extends Readonly<LadderRunState> {
-  readonly roster: readonly unknown[];
-}
-
 // A Record over the keys forces this list to name every LadderRunState field.
-const BASE_FIELDS = Object.keys({
+const RUN_FIELDS = Object.keys({
   ladder: 0,
   players: 0,
   prizes: 0,
@@ -160,27 +182,37 @@ const BASE_FIELDS = Object.keys({
   revealed: 0,
 } satisfies Record<keyof LadderRunState, 0>) as (keyof LadderRunState)[];
 
-export const ladderBaseKey = (run: LadderRunState, roster: readonly unknown[]): LadderBaseKey => ({
-  ladder: run.ladder,
-  players: run.players,
-  prizes: run.prizes,
-  placement: run.placement,
-  slots: run.slots,
-  traces: run.traces,
-  revealed: run.revealed,
-  roster,
-});
+const isFresh = (b: SceneBase, run: LadderRunState, roster: readonly Participant[]): boolean =>
+  b.roster === roster && RUN_FIELDS.every((k) => b.source[k] === run[k]);
 
 /**
- * True while every source reference is unchanged, i.e. the cached base still applies.
- * Compares in place — no allocation, since it runs on every animation frame.
+ * View models for successive frames of a ladder. The base (labels, revealed paths) is
+ * rebuilt only when a run field or the roster was replaced, compared by reference; the
+ * overlay — the path in flight and, before lock, the cursor clamped to the grid — is
+ * laid over it on every call. Never mutates its inputs or an earlier model.
+ *
+ * The roster is compared by reference, yet adds `push` in place: safe only because an
+ * append never shifts an existing id's index, so no color changes. Anything that
+ * reorders or removes participants must replace the array.
  */
-export function ladderBaseFresh(
-  built: LadderBaseKey,
-  run: LadderRunState,
-  roster: readonly unknown[],
-): boolean {
-  return built.roster === roster && BASE_FIELDS.every((k) => built[k] === run[k]);
+export function createLadderScene() {
+  let base: SceneBase | null = null;
+  return (
+    run: LadderRunState,
+    roster: readonly Participant[],
+    { anim, cursor }: LadderOverlay,
+  ): LadderViewModel => {
+    if (!base || !isFresh(base, run, roster)) base = buildBase(run, roster);
+    const { model, pathAt } = base;
+    const { cols, rows } = run.ladder;
+    const moving = anim && anim.t > 0 ? pathAt[anim.col] : undefined;
+    return {
+      ...model,
+      paths: anim && moving ? [...model.paths, { ...moving, progress: anim.t }] : model.paths,
+      cursor:
+        cursor && !isLocked(run) && cols > 1 ? moveRungCursor(cursor, 0, 0, cols, rows) : null,
+    };
+  };
 }
 
 export interface Point {
@@ -239,9 +271,9 @@ function ellipsize(ctx: CanvasRenderingContext2D, text: string, max: number): st
 
 export function createLadderView(canvas: HTMLCanvasElement): LadderView {
   const ctx = canvas.getContext("2d")!;
-  let model: LadderViewModel | null = null;
+  const scene = createLadderScene();
 
-  function render() {
+  function render(model: LadderViewModel | null) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = canvas.clientWidth || 640;
     const h = canvas.clientHeight || 480;
@@ -373,10 +405,6 @@ export function createLadderView(canvas: HTMLCanvasElement): LadderView {
   }
 
   return {
-    setModel(next) {
-      model = next;
-      render();
-    },
-    render,
+    draw: (run, roster, overlay) => render(run && scene(run, roster, overlay)),
   };
 }

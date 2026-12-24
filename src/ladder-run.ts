@@ -29,8 +29,8 @@ import type { Participant, Prize, RandomSource } from "./types.js";
 
 /**
  * What a frame of the ladder is drawn from. Arrays are readonly so a change must
- * replace the array, never edit it in place — that is what lets the renderer's
- * `ladderBaseFresh` tell a stale cached base by `===` alone. Nested values (the
+ * replace the array, never edit it in place — that is what lets the renderer tell a
+ * stale cached base by `===` alone. Nested values (the
  * ladder, traces, players, prizes) are immutable by the same rule:
  * `toggleRung`/`generateRungs`/`traceLadder` return new objects, and a roster change
  * rebuilds an open run.
@@ -127,7 +127,7 @@ export function syncRun(
 }
 
 /** Placement and rungs are final and the bottom is drawn. Stays true once done. */
-export const isLocked = (run: LadderRun): boolean => run.slots !== null;
+export const isLocked = (run: LadderRunState): boolean => run.slots !== null;
 
 /** Every top slot is taken, so the run may lock. */
 export const isPlaced = (run: LadderRun): boolean => run.placement.every((id) => id !== null);
@@ -138,6 +138,10 @@ export const isDone = (run: LadderRun): boolean => isLocked(run) && run.revealed
 /** Players not on a top slot yet, in roster order. */
 export const waitingPlayers = (run: LadderRun): Participant[] =>
   run.players.filter((p) => !run.placement.includes(p.id));
+
+/** The player on top slot `col`, or undefined while it is empty. */
+export const playerAt = (run: LadderRunState, col: number): Participant | undefined =>
+  run.players.find((p) => p.id === run.placement[col]);
 
 /** Start columns still to be revealed, left to right. */
 export const pendingCols = (run: LadderRun): number[] =>

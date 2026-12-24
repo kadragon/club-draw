@@ -41,6 +41,7 @@ import {
   ladderInputs,
   lockRun,
   pendingCols,
+  playerAt,
   prizeAt,
   regenerateRungs,
   revealAt,
@@ -52,29 +53,20 @@ import {
 import {
   createLadderView,
   type LadderAnim,
-  type LadderBaseKey,
-  type LadderPath,
-  type LadderViewModel,
-  ladderBaseFresh,
-  ladderBaseKey,
-  ladderFrame,
   ladderLayout,
   moveRungCursor,
+  rosterColors,
   rungAt,
 } from "./ladder-view.js";
 import { createMotionPreference } from "./motion.js";
 import { drawQr } from "./qr.js";
 import {
   buildSessionPayload,
-  closeSession,
-  countPickers,
-  deleteSession,
-  openSession,
   pickUrl,
-  pullSnapshot,
   sessionDiscardWarning,
   sessionErrorMessage,
 } from "./session.js";
+import { closeRound, deleteRound, openRound, pullRound } from "./session-flow.js";
 import { playFanfare, playTick, unlockAudio } from "./sound.js";
 import {
   type AppState,
@@ -85,6 +77,7 @@ import {
   loadState,
   makeParticipant,
   makePrize,
+  normalizeWins,
   recordWin,
   resetSessionState,
   SPIN_MS_MAX,
@@ -92,7 +85,7 @@ import {
   saveState,
   setParticipantWins,
 } from "./state.js";
-import type { DrawMethod, DrawMode, Participant, PicksMap, Prize } from "./types.js";
+import type { DrawMethod, DrawMode, PicksMap, Prize } from "./types.js";
 import { renderParticipantList, renderPrizeList, renderRecordList } from "./ui.js";
 import { createWheel, getTailTime, LABEL_INK, PALETTE } from "./wheel.js";
 
@@ -521,101 +514,11 @@ function syncLadderRun() {
   if (ladderRun !== before || !ladderRun) ladderPick = null;
 }
 
-const playersById = (run: LadderRun): Map<string, Participant> =>
-  new Map(run.players.map((p) => [p.id, p]));
-
-/** Pass `byId` when looking up many columns (e.g. building the whole view model). */
-const playerAt = (
-  run: LadderRun,
-  col: number,
-  byId = playersById(run),
-): Participant | undefined => {
-  const id = run.placement[col];
-  return id == null ? undefined : byId.get(id);
-};
-
-const rosterIndex = (): Map<string, number> => new Map(state.participants.map((x, i) => [x.id, i]));
-
-/**
- * Palette slot keyed to roster position (by id — run.players may be stale objects).
- * Pass `index` when coloring many ids (e.g. building the whole view model).
- */
-const colorFor = (id: string | null | undefined, index = rosterIndex()): number =>
-  (id == null ? undefined : index.get(id)) ?? 0;
-
-/**
- * The view model minus the per-frame overlay (path being animated, rung cursor):
- * labels, revealed paths, and each path's points and color keyed by column. Rebuilt
- * on every full canvas render; animation frames and cursor moves reuse it while
- * `key` — the run's fields and the roster, by reference — is unchanged.
- */
-interface LadderFrameBase {
-  run: LadderRun;
-  key: LadderBaseKey;
-  model: LadderViewModel;
-  pathAt: readonly LadderPath[];
-}
-
-let ladderBase: LadderFrameBase | null = null;
-
-function ladderFrameBase(run: LadderRun): LadderFrameBase {
-  const prizeName = new Map(run.prizes.map((z) => [z.id, z.name]));
-  const byId = playersById(run);
-  const roster = rosterIndex();
-  // Pre-lock nothing is revealed or animating, so there is no path to draw.
-  const ends = run.traces ?? [];
-  const reached = new Set(ends.filter((_, c) => run.revealed[c]).map((t) => t.endCol));
-  const pathAt = ends.map((t, c) => ({
-    points: t.path,
-    color: colorFor(run.placement[c], roster),
-  }));
-  const model: LadderViewModel = {
-    ladder: run.ladder,
-    top: run.players.map((_, c) => {
-      const p = playerAt(run, c, byId);
-      return p ? { name: p.name, color: colorFor(p.id, roster) } : null;
-    }),
-    bottom: run.players.map((_, c) => {
-      const id = run.slots?.[c] ?? null;
-      return {
-        covered: !reached.has(c),
-        prize: id === null ? null : (prizeName.get(id) ?? null),
-      };
-    }),
-    paths: pathAt.filter((_, c) => run.revealed[c]).map((p) => ({ ...p, progress: 1 })),
-  };
-  // The roster is keyed by reference, yet adds `push` in place: safe only because an
-  // append never shifts an existing id's index, so no color changes. Anything that
-  // reorders or removes participants must replace `state.participants`.
-  return { run, key: ladderBaseKey(run, state.participants), model, pathAt };
-}
-
-/** The base plus the path in flight and, before lock, the focused rung cursor. */
-function ladderModel({ run, model, pathAt }: LadderFrameBase): LadderViewModel {
-  return ladderFrame(model, pathAt, {
+function renderLadderCanvas() {
+  ladderView.draw(ladderRun, state.participants, {
     anim: ladderAnim,
     cursor: ladderCursorShown ? ladderCursor : null,
-    locked: isLocked(run),
   });
-}
-
-function renderLadderCanvas() {
-  ladderBase = ladderRun ? ladderFrameBase(ladderRun) : null;
-  ladderView.setModel(ladderBase && ladderModel(ladderBase));
-}
-
-/**
- * Overlay-only change (animation frame, cursor move/focus): reuse the base unless
- * the run was replaced or any of its source references changed since it was built.
- */
-function renderLadderFrame() {
-  if (
-    !ladderRun ||
-    ladderBase?.run !== ladderRun ||
-    !ladderBaseFresh(ladderBase.key, ladderRun, state.participants)
-  )
-    return renderLadderCanvas();
-  ladderView.setModel(ladderModel(ladderBase));
 }
 
 function renderLadder() {
@@ -681,6 +584,7 @@ function renderLadderPlacement() {
   );
 
   const waiting = open ? waitingPlayers(run) : [];
+  const colors = rosterColors(state.participants);
   els.ladderRoster.hidden = waiting.length === 0;
   els.ladderRoster.replaceChildren(
     ...waiting.map((p) => {
@@ -689,7 +593,7 @@ function renderLadderPlacement() {
       b.className = "ladder-chip";
       b.dataset.key = `chip:${p.id}`;
       b.textContent = p.name;
-      const k = colorFor(p.id) % PALETTE.length;
+      const k = (colors.get(p.id) ?? 0) % PALETTE.length;
       b.style.setProperty("--chip-bg", PALETTE[k]!);
       b.style.setProperty("--chip-ink", LABEL_INK[k]!);
       b.setAttribute("aria-pressed", String(ladderPick === p.id));
@@ -863,13 +767,13 @@ function onLadderCanvasKey(e: KeyboardEvent) {
     if (toggleLadderRung(run, ladderCursor)) announceLadderCursor(run);
     return;
   }
-  renderLadderFrame();
+  renderLadderCanvas();
   announceLadderCursor(run);
 }
 
 function showLadderCursor(shown: boolean) {
   ladderCursorShown = shown;
-  renderLadderFrame();
+  renderLadderCanvas();
   if (shown && ladderRun && !isLocked(ladderRun) && ladderRun.ladder.cols > 1) {
     ladderCursor = moveRungCursor(ladderCursor, 0, 0, ladderRun.ladder.cols, ladderRun.ladder.rows);
     announceLadderCursor(ladderRun);
@@ -920,7 +824,7 @@ function animateLadderPath(col: number, ms: number): Promise<void> {
     const frame = (now: number) => {
       const t = Math.min(1, (now - start) / ms);
       ladderAnim = { col, t };
-      renderLadderFrame();
+      renderLadderCanvas();
       if (t < 1) requestAnimationFrame(frame);
       else {
         ladderAnim = null;
@@ -1080,22 +984,19 @@ async function runSessionStep(step: () => Promise<void>) {
   }
 }
 
-/** Replace local picks with the closed session's snapshot. Pools change, so it is wheel geometry. */
+/** Pull the closed session's picks. Pools change, so it is wheel geometry: full re-render. */
 async function pullPicks() {
   const s = state.session;
   if (!s) return;
-  const snap = await pullSnapshot(fetchApi, s.id, s.adminToken);
-  // The request is awaited: the session may have been reset, or a spin started, meanwhile.
-  if (state.session !== s) return;
-  if (spinLocked()) {
+  const pulled = await pullRound(state, fetchApi, s, spinLocked);
+  if (pulled.kind === "stale") return;
+  if (pulled.kind === "draw-locked") {
     els.sessionMsg.textContent = "추첨 중에는 반영할 수 없습니다. 멈춘 뒤 다시 가져오세요.";
     return;
   }
-  state.picks = snap.picks;
-  s.closedAt = snap.closedAt;
   persist();
   renderAll();
-  els.sessionMsg.textContent = `${countPickers(snap.picks)}명의 선택을 반영했습니다. 이제 네트워크 없이 추첨할 수 있습니다.`;
+  els.sessionMsg.textContent = `${pulled.pickers}명의 선택을 반영했습니다. 이제 네트워크 없이 추첨할 수 있습니다.`;
 }
 
 // ── Draw flow ───────────────────────────────────────────────────────────────
@@ -1218,8 +1119,7 @@ els.pForm.addEventListener("submit", (e) => {
   if (spinLocked()) return;
   const name = els.pName.value.trim();
   if (!name) return;
-  const wins = Math.max(0, Math.floor(Number(els.pWins.value) || 0));
-  state.participants.push(makeParticipant(name, wins));
+  state.participants.push(makeParticipant(name, normalizeWins(Number(els.pWins.value))));
   els.pName.value = "";
   els.pWins.value = "0";
   els.pName.focus();
@@ -1367,23 +1267,10 @@ els.sessionOpen.addEventListener("click", () => {
     return;
   }
   void runSessionStep(async () => {
-    const { sessionId, adminToken } = await openSession(fetchApi, built.payload);
-    // The request is awaited. A backup restore meanwhile re-issued every id, so the
-    // server roster would match nothing locally and every prize would silently fall back.
-    const known = new Set(state.participants.map((p) => p.id));
-    if (!built.payload.participants.some((p) => known.has(p.id))) {
-      // The token is dropped here, so this is the last chance to remove the orphan.
-      try {
-        await deleteSession(fetchApi, sessionId, adminToken);
-      } catch (err) {
-        console.warn("orphan session delete failed:", err);
-      }
+    if ((await openRound(state, fetchApi, built.payload)) === "roster-replaced") {
       els.sessionMsg.textContent = "요청 중 명단이 교체되었습니다. 세션을 다시 개설하세요.";
       return;
     }
-    // Picks from any earlier round belong to that round's session, not this one.
-    state.session = { id: sessionId, adminToken, closedAt: null };
-    state.picks = {};
     persist();
     // Never rebuild the wheel mid-spin/reveal: the landing wedge must stay the drawn one.
     // The token is already saved; the post-reveal advance re-renders the cleared pools.
@@ -1396,8 +1283,7 @@ els.sessionClose.addEventListener("click", () => {
   const s = state.session;
   if (!s) return;
   void runSessionStep(async () => {
-    const { closedAt } = await closeSession(fetchApi, s.id, s.adminToken);
-    s.closedAt = closedAt;
+    await closeRound(fetchApi, s);
     persist();
     // Close and pull are one operator intent; a failed pull leaves the retry button.
     await pullPicks();
@@ -1413,11 +1299,7 @@ els.sessionDelete.addEventListener("click", async () => {
     return;
   }
   void runSessionStep(async () => {
-    await deleteSession(fetchApi, s.id, s.adminToken);
-    // The request is awaited: a reset or a new session meanwhile owns the handle now.
-    if (state.session !== s) return;
-    // Pulled picks stay: they are local and the draw runs offline from them.
-    state.session = null;
+    if (!(await deleteRound(state, fetchApi, s))) return;
     persist();
     renderSession();
     els.sessionMsg.textContent = "서버에서 세션을 삭제했습니다.";

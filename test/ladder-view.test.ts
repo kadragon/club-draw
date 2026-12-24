@@ -1,17 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { LadderRunState } from "../src/ladder-run.js";
 import {
-  type LadderPath,
-  type LadderViewModel,
+  createLadderScene,
+  type LadderOverlay,
   labelRotates,
-  ladderBaseFresh,
-  ladderBaseKey,
-  ladderFrame,
   ladderLayout,
   moveRungCursor,
   polylinePrefix,
   rungAt,
 } from "../src/ladder-view.js";
+import type { Participant } from "../src/types.js";
 
 describe("ladderLayout — lane geometry shared by canvas and slot buttons", () => {
   it("wide lanes: horizontal labels in a fixed 52px band", () => {
@@ -125,118 +123,122 @@ describe("moveRungCursor — keyboard rung cursor, clamped to the grid", () => {
   });
 });
 
-describe("ladderFrame — per-frame overlay on the cached static model", () => {
-  // 4 posts → gaps 0..2; 12 rows → rows 0..11.
-  const revealed: LadderPath = { points: [{ col: 0, y: 0 }], color: 0, progress: 1 };
-  const base: LadderViewModel = {
-    ladder: { cols: 4, rows: 12, rungs: [] },
-    top: [null, null, null, null],
-    bottom: [],
-    paths: [revealed],
-  };
-  const pathAt: LadderPath[] = [0, 1, 2, 3].map((c) => ({
-    points: [
-      { col: c, y: 0 },
-      { col: c, y: 13 },
+describe("createLadderScene — what each frame of a run shows", () => {
+  const person = (id: string): Participant => ({ id, name: id.toUpperCase(), cumulativeWins: 0 });
+  // Roster position is the color, so a = 0, b = 1, z = 2 (not riding), c = 3.
+  const roster = ["a", "b", "z", "c"].map(person);
+  const pathOf = (from: number, to: number) => [
+    { col: from, y: 0 },
+    { col: to, y: 13 },
+  ];
+  // Hand-made: columns end 0→2, 1→0, 2→1 and the bottom is [꽝, y, x], so b on column 0
+  // wins x, a on column 1 draws a 꽝, c on column 2 wins y.
+  const locked = (): LadderRunState => ({
+    ladder: { cols: 3, rows: 12, rungs: [] },
+    players: ["a", "b", "c"].map(person),
+    prizes: [
+      { id: "x", name: "Prize X" },
+      { id: "y", name: "Prize Y" },
     ],
-    color: c + 10,
-  }));
-
-  it("no animation, no cursor: the base paths, cursor null", () => {
-    const m = ladderFrame(base, pathAt, { anim: null, cursor: null, locked: false });
-    expect(m.paths).toEqual([revealed]);
-    expect(m.cursor).toBeNull();
-    expect(m.ladder).toBe(base.ladder);
+    placement: ["b", "a", "c"],
+    slots: [null, "y", "x"],
+    traces: [
+      { endCol: 2, path: pathOf(0, 2) },
+      { endCol: 0, path: pathOf(1, 0) },
+      { endCol: 1, path: pathOf(2, 1) },
+    ],
+    revealed: [false, false, false],
   });
-
-  it("an animation at t = 0 draws nothing yet", () => {
-    expect(
-      ladderFrame(base, pathAt, { anim: { col: 2, t: 0 }, cursor: null, locked: false }).paths,
-    ).toEqual([revealed]);
+  const open = (): LadderRunState => ({
+    ...locked(),
+    placement: ["b", null, null],
+    slots: null,
+    traces: null,
   });
+  const still: LadderOverlay = { anim: null, cursor: null };
+  const show = (run: LadderRunState, overlay: Partial<LadderOverlay> = {}) =>
+    createLadderScene()(run, roster, { ...still, ...overlay });
 
-  it("appends the moving column's path at progress t, after the revealed ones", () => {
-    const m = ladderFrame(base, pathAt, { anim: { col: 2, t: 0.25 }, cursor: null, locked: false });
-    expect(m.paths).toEqual([revealed, { ...pathAt[2], progress: 0.25 }]);
-  });
-
-  it("an animation on a column with no path adds nothing", () => {
-    expect(
-      ladderFrame(base, pathAt, { anim: { col: 7, t: 0.5 }, cursor: null, locked: false }).paths,
-    ).toEqual([revealed]);
-  });
-
-  it("draws the cursor clamped to the grid (stale cursor after the ladder shrank)", () => {
-    expect(
-      ladderFrame(base, pathAt, { anim: null, cursor: { row: 3, col: 1 }, locked: false }).cursor,
-    ).toEqual({ row: 3, col: 1 });
-    expect(
-      ladderFrame(base, pathAt, { anim: null, cursor: { row: 20, col: 9 }, locked: false }).cursor,
-    ).toEqual({
-      row: 11,
-      col: 2,
-    });
-  });
-
-  it("a locked ladder takes no edits, so no cursor", () => {
-    const m = ladderFrame(base, pathAt, { anim: null, cursor: { row: 3, col: 1 }, locked: true });
+  it("open run: seated players in their roster color, everything below covered", () => {
+    const m = show(open());
+    expect(m.top).toEqual([{ name: "B", color: 1 }, null, null]);
+    expect(m.bottom).toEqual([0, 1, 2].map(() => ({ covered: true, prize: null })));
+    expect(m.paths).toEqual([]);
     expect(m.cursor).toBeNull();
   });
 
-  it("a one-post ladder has no gap, so no cursor", () => {
-    const solo = { ...base, ladder: { cols: 1, rows: 12, rungs: [] } };
-    expect(
-      ladderFrame(solo, pathAt, { anim: null, cursor: { row: 0, col: 0 }, locked: false }).cursor,
-    ).toBeNull();
+  it("a reveal uncovers the slot its path ends on, not the one below its start", () => {
+    const m = show({ ...locked(), revealed: [true, false, false] });
+    expect(m.bottom.map((b) => b.covered)).toEqual([true, true, false]);
+    expect(m.bottom[2]).toEqual({ covered: false, prize: "Prize X" });
+    expect(m.paths).toEqual([{ points: pathOf(0, 2), color: 1, progress: 1 }]);
   });
 
-  it("never mutates the cached base or its path table", () => {
-    const before = structuredClone({ base, pathAt });
-    ladderFrame(base, pathAt, {
-      anim: { col: 1, t: 0.5 },
-      cursor: { row: 2, col: 2 },
-      locked: false,
-    });
-    expect({ base, pathAt }).toEqual(before);
-  });
-});
-
-describe("ladderBaseFresh — cached frame base is stale iff a source reference changed", () => {
-  const run = (): LadderRunState => ({
-    ladder: { cols: 2, rows: 12, rungs: [] },
-    players: [],
-    prizes: [],
-    placement: ["a", "b"],
-    slots: [null, "z"],
-    traces: [],
-    revealed: [false, false],
-  });
-  const roster: readonly unknown[] = [];
-
-  it("same references → fresh", () => {
-    const r = run();
-    expect(ladderBaseFresh(ladderBaseKey(r, roster), r, roster)).toBe(true);
+  it("a revealed 꽝 has no prize name", () => {
+    const m = show({ ...locked(), revealed: [false, true, false] });
+    expect(m.bottom[0]).toEqual({ covered: false, prize: null });
   });
 
-  it("a replaced revealed / placement / ladder / roster → stale", () => {
-    const r = run();
-    const built = ladderBaseKey(r, roster);
-    expect(ladderBaseFresh(built, { ...r, revealed: [true, false] }, roster)).toBe(false);
-    expect(ladderBaseFresh(built, { ...r, placement: ["b", "a"] }, roster)).toBe(false);
-    expect(ladderBaseFresh(built, { ...r, ladder: { ...r.ladder } }, roster)).toBe(false);
-    expect(ladderBaseFresh(built, r, [...roster])).toBe(false);
+  it("a player no longer on the roster falls back to the first color", () => {
+    const m = createLadderScene()(locked(), [], still);
+    expect(m.top.map((t) => t?.color)).toEqual([0, 0, 0]);
   });
 
-  it("equal-but-new arrays are stale: identity, not deep equality, decides", () => {
-    const r = run();
-    const built = ladderBaseKey(r, roster);
-    expect(ladderBaseFresh(built, { ...r, revealed: [...r.revealed] }, roster)).toBe(false);
+  it("the path in flight comes after the revealed ones and uncovers nothing yet", () => {
+    const run = { ...locked(), revealed: [true, false, false] };
+    const m = show(run, { anim: { col: 2, t: 0.25 } });
+    expect(m.paths).toEqual([
+      { points: pathOf(0, 2), color: 1, progress: 1 },
+      { points: pathOf(2, 1), color: 3, progress: 0.25 },
+    ]);
+    expect(m.bottom[1]!.covered).toBe(true);
+  });
+
+  it("nothing is in flight at t = 0, or on a column without a path", () => {
+    expect(show(locked(), { anim: { col: 2, t: 0 } }).paths).toEqual([]);
+    expect(show(locked(), { anim: { col: 7, t: 0.5 } }).paths).toEqual([]);
+    expect(show(open(), { anim: { col: 0, t: 0.5 } }).paths).toEqual([]);
+  });
+
+  it("the cursor is clamped to the grid (stale cursor after the ladder shrank)", () => {
+    expect(show(open(), { cursor: { row: 3, col: 1 } }).cursor).toEqual({ row: 3, col: 1 });
+    expect(show(open(), { cursor: { row: 20, col: 9 } }).cursor).toEqual({ row: 11, col: 1 });
+  });
+
+  it("no cursor once locked, or with a single post", () => {
+    expect(show(locked(), { cursor: { row: 3, col: 1 } }).cursor).toBeNull();
+    const solo = { ...open(), ladder: { cols: 1, rows: 12, rungs: [] } };
+    expect(show(solo, { cursor: { row: 0, col: 0 } }).cursor).toBeNull();
+  });
+
+  it("frames of an unchanged run share the base, whatever the overlay", () => {
+    const scene = createLadderScene();
+    const run = locked();
+    const first = scene(run, roster, still);
+    const next = scene(run, roster, { anim: { col: 1, t: 0.5 }, cursor: null });
+    expect(next.top).toBe(first.top);
+    expect(next.bottom).toBe(first.bottom);
+    expect(first.paths).toEqual([]);
+  });
+
+  it("a replaced run field or roster rebuilds the base, even with equal contents", () => {
+    const run = locked();
+    const rebuilt = (after: LadderRunState, people: readonly Participant[] = roster) => {
+      const scene = createLadderScene();
+      return scene(run, roster, still).top !== scene(after, people, still).top;
+    };
+    expect(rebuilt({ ...run })).toBe(false);
+    for (const k of ["players", "prizes", "placement", "slots", "traces", "revealed"] as const) {
+      expect(rebuilt({ ...run, [k]: [...run[k]!] }), k).toBe(true);
+    }
+    expect(rebuilt({ ...run, ladder: { ...run.ladder } })).toBe(true);
+    expect(rebuilt(run, [...roster])).toBe(true);
   });
 
   // Enforced by `tsc` (`bun run build`, in CI), not by vitest: once a field stops
   // being readonly, its expect-error directive goes unused and the typecheck fails.
   it("in-place edits do not typecheck — replace the array instead", () => {
-    const r = run();
+    const r = locked();
     // @ts-expect-error revealed is readonly: an in-place reveal would slip past `===`
     r.revealed[0] = true;
     // @ts-expect-error placement is readonly

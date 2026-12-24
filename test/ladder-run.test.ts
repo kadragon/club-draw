@@ -8,6 +8,7 @@ import {
   type LadderRun,
   lockRun,
   pendingCols,
+  playerAt,
   prizeAt,
   regenerateRungs,
   revealAt,
@@ -16,7 +17,7 @@ import {
   toggleRunRung,
   waitingPlayers,
 } from "../src/ladder-run.js";
-import { ladderBaseFresh, ladderBaseKey } from "../src/ladder-view.js";
+import { createLadderScene } from "../src/ladder-view.js";
 import type { Participant, Prize, RandomSource } from "../src/types.js";
 
 /** Every draw is 0: rungs land wherever legal, and Fisher–Yates rotates left by one. */
@@ -109,6 +110,7 @@ describe("open phase", () => {
     expect(setSlot(run, 1, "a")).toBe(true);
     expect(run.placement).toEqual([null, "a"]);
     expect(waitingPlayers(run).map((p) => p.id)).toEqual(["b"]);
+    expect([playerAt(run, 0)?.id, playerAt(run, 1)?.id]).toEqual([undefined, "a"]);
     expect(setSlot(run, 0, null)).toBe(false);
     expect(setSlot(run, 1, null)).toBe(true);
     expect(run.placement).toEqual([null, null]);
@@ -193,12 +195,14 @@ describe("reveal", () => {
   });
 });
 
-describe("every transition invalidates the renderer's cached base", () => {
-  const roster: readonly unknown[] = [];
+describe("every transition reaches the renderer past its cached base", () => {
+  const roster: Participant[] = [];
   const goesStale = (run: LadderRun, step: () => void) => {
-    const built = ladderBaseKey(run, roster);
+    const scene = createLadderScene();
+    const frame = () => scene(run, roster, { anim: null, cursor: null });
+    const before = frame();
     step();
-    return !ladderBaseFresh(built, run, roster);
+    return frame().top !== before.top;
   };
 
   it("place, fill, toggle, regenerate, lock, reveal", () => {
