@@ -1,8 +1,8 @@
 // Canvas renderer for the ladder. Draws a precomputed model only — it never traces,
 // shuffles or decides anything, so what it shows is exactly what ladder.ts resolved.
 
-import type { Ladder, PathPoint, Placement, Rung, Trace } from "./ladder.js";
-import type { Participant, Prize } from "./types.js";
+import type { Ladder, PathPoint, Rung } from "./ladder.js";
+import type { LadderRunState } from "./ladder-run.js";
 import { LABEL_INK, PALETTE } from "./wheel.js";
 
 const FONT = '"Pretendard Variable", system-ui, sans-serif';
@@ -142,24 +142,6 @@ export function ladderFrame(
     paths: anim && moving ? [...base.paths, { ...moving, progress: anim.t }] : base.paths,
     cursor: cursor && !locked && cols > 1 ? moveRungCursor(cursor, 0, 0, cols, rows) : null,
   };
-}
-
-/**
- * The run state a cached frame base is built from. Arrays are readonly so a change
- * must replace the array, never edit it in place — that is what lets `===` alone
- * tell a stale base from a fresh one. Nested values (the ladder, traces, players,
- * prizes) are immutable by the same rule: `toggleRung`/`generateRungs`/`traceLadder`
- * return new objects, and a roster change rebuilds an unlocked run.
- */
-export interface LadderRunState {
-  ladder: Readonly<Ladder>;
-  players: readonly Participant[];
-  prizes: readonly Prize[];
-  placement: Placement;
-  /** Bottom column → prize id (null = 꽝). Null until lock. */
-  slots: readonly (string | null)[] | null;
-  traces: readonly Trace[] | null;
-  revealed: readonly boolean[];
 }
 
 /** Every reference a frame base was built from: the run's fields plus the roster (colors). */

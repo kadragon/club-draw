@@ -24,26 +24,36 @@ import {
   wedgeAtPointer,
 } from "./draw.js";
 import {
-  clearAt,
-  fillRandom,
-  generateRungs,
   hasRung,
   LADDER_DENSITIES,
   LADDER_MAX_COLS,
-  LADDER_ROWS,
   type LadderDensity,
-  placeAt,
   type Rung,
-  shuffleSlots,
-  toggleRung,
   traceLadder,
 } from "./ladder.js";
+import {
+  buildRun,
+  fillSlots,
+  isDone,
+  isLocked,
+  isPlaced,
+  type LadderRun,
+  ladderInputs,
+  lockRun,
+  pendingCols,
+  prizeAt,
+  regenerateRungs,
+  revealAt,
+  setSlot,
+  syncRun,
+  toggleRunRung,
+  waitingPlayers,
+} from "./ladder-run.js";
 import {
   createLadderView,
   type LadderAnim,
   type LadderBaseKey,
   type LadderPath,
-  type LadderRunState,
   type LadderViewModel,
   ladderBaseFresh,
   ladderBaseKey,
@@ -471,25 +481,10 @@ function renderAll() {
 }
 
 // ── Ladder (사다리) ─────────────────────────────────────────────────────────
-// Fairness comes from the bottom-slot shuffle at lock time, not from the ladder's
-// shape (see ladder.ts). Before lock the bottom is covered and empty; after lock
-// neither placement nor rungs can change. The ladder itself is in-memory only:
-// each reveal is applied to `state` immediately, so a reload keeps revealed results
-// and drops the unrevealed remainder back to undrawn.
-
-/**
- * From `LadderRunState`: `players` (roster order), `placement` (top column → player
- * id, frozen and full once locked), `prizes` (the leading min(M, N) undrawn ones),
- * `slots` (null until lock — this is the draw), `traces` (start column → path,
- * computed once at lock), `revealed` (per start column: result revealed and applied?).
- * Its arrays are readonly — replace, never edit in place (see `ladderBaseFresh`).
- */
-interface LadderRun extends LadderRunState {
-  /** Rungs hand-edited since the last generation; a density change must confirm first. */
-  edited: boolean;
-  /** Inputs the run was built from; an unlocked run rebuilds when they change. */
-  signature: string;
-}
+// ladder-run.ts owns the run: its phases, what each allows, and the draw at lock. This
+// section is input, rendering and pacing. The run is in-memory only: each reveal is
+// applied to `state` immediately, so a reload keeps revealed results and drops the
+// unrevealed remainder back to undrawn.
 
 let ladderRun: LadderRun | null = null;
 /** Roster chip picked for placement; the next top-slot click places this player. */
@@ -510,54 +505,20 @@ function activeMethod(): DrawMethod {
 }
 const ladderActive = (): boolean => activeMethod() === "ladder";
 
-const ladderDone = (run: LadderRun): boolean => run.slots !== null && run.revealed.every(Boolean);
-
 /** Locked with results still hidden: roster/prize edits would orphan the draw. */
 function ladderInFlight(): boolean {
-  return ladderRun !== null && ladderRun.slots !== null && !ladderDone(ladderRun);
+  return ladderRun !== null && isLocked(ladderRun) && !isDone(ladderRun);
 }
 
-function ladderInputs(): { players: Participant[]; prizes: Prize[]; signature: string } {
-  const players = candidatesFrom(state.participants);
-  const prizes = state.prizes.filter((z) => !z.drawn).slice(0, players.length);
-  const signature = `${players.map((p) => `${p.id}:${p.name}`).join(",")}|${prizes
-    .map((z) => `${z.id}:${z.name}`)
-    .join(",")}`;
-  return { players, prizes, signature };
-}
-
-function buildLadderRun(): LadderRun | null {
-  const { players, prizes, signature } = ladderInputs();
-  if (players.length === 0 || prizes.length === 0 || players.length > LADDER_MAX_COLS) return null;
-  const cols = players.length;
-  return {
-    ladder: generateRungs(cols, LADDER_ROWS, ladderDensity),
-    players,
-    placement: players.map(() => null),
-    prizes,
-    slots: null,
-    traces: null,
-    edited: false,
-    revealed: players.map(() => false),
-    signature,
-  };
-}
-
-/**
- * Keep the run in step with the roster. A locked or finished run is left alone (a
- * finished one stays on screen until "새 사다리"); an unlocked one is rebuilt when
- * the players or pending prizes change.
- */
+/** Keep the run in step with the roster and the method; a rebuilt run drops the picked chip. */
 function syncLadderRun() {
   if (!ladderActive()) {
     if (!ladderInFlight()) ladderRun = null;
     return;
   }
-  if (ladderRun && ladderRun.slots !== null) return;
-  if (!ladderRun || ladderRun.signature !== ladderInputs().signature) {
-    ladderRun = buildLadderRun();
-    ladderPick = null;
-  }
+  const before = ladderRun;
+  ladderRun = syncRun(before, state.participants, state.prizes, ladderDensity);
+  if (ladderRun !== before || !ladderRun) ladderPick = null;
 }
 
 const playersById = (run: LadderRun): Map<string, Participant> =>
@@ -572,8 +533,6 @@ const playerAt = (
   const id = run.placement[col];
   return id == null ? undefined : byId.get(id);
 };
-
-const ladderPlaced = (run: LadderRun): boolean => run.placement.every((id) => id !== null);
 
 const rosterIndex = (): Map<string, number> => new Map(state.participants.map((x, i) => [x.id, i]));
 
@@ -636,7 +595,7 @@ function ladderModel({ run, model, pathAt }: LadderFrameBase): LadderViewModel {
   return ladderFrame(model, pathAt, {
     anim: ladderAnim,
     cursor: ladderCursorShown ? ladderCursor : null,
-    locked: run.slots !== null,
+    locked: isLocked(run),
   });
 }
 
@@ -677,11 +636,11 @@ function renderLadderPlacement() {
       ? (focused.dataset.key ?? null)
       : null;
   const run = ladderRun;
-  const open = !!run && run.slots === null;
+  const open = !!run && !isLocked(run);
   // After lock, an unrevealed name is the button that reveals that player's path.
   const revealable = (c: number) =>
     !!run &&
-    run.slots !== null &&
+    isLocked(run) &&
     !run.revealed[c] &&
     !ladderBusy &&
     document.body.classList.contains("stage-mode");
@@ -721,7 +680,7 @@ function renderLadderPlacement() {
     }),
   );
 
-  const waiting = open ? run.players.filter((p) => !run.placement.includes(p.id)) : [];
+  const waiting = open ? waitingPlayers(run) : [];
   els.ladderRoster.hidden = waiting.length === 0;
   els.ladderRoster.replaceChildren(
     ...waiting.map((p) => {
@@ -753,24 +712,17 @@ function renderLadderPlacement() {
 function onLadderSlot(col: number) {
   const run = ladderRun;
   if (!run) return;
-  if (run.slots !== null) {
+  if (isLocked(run)) {
     void revealLadderAt(col);
     return;
   }
-  if (ladderPick !== null) run.placement = placeAt(run.placement, col, ladderPick);
-  else if (run.placement[col] !== null) run.placement = clearAt(run.placement, col);
-  else return;
+  if (!setSlot(run, col, ladderPick)) return;
   ladderPick = null;
   syncControls();
 }
 
 function fillLadder() {
-  const run = ladderRun;
-  if (!run || run.slots !== null) return;
-  run.placement = fillRandom(
-    run.placement,
-    run.players.map((p) => p.id),
-  );
+  if (!ladderRun || !fillSlots(ladderRun)) return;
   ladderPick = null;
   syncControls();
 }
@@ -782,10 +734,10 @@ function syncLadderControls() {
   els.modeBadge.hidden = true;
   const run = ladderRun;
   const inStage = document.body.classList.contains("stage-mode");
-  const { players, prizes } = ladderInputs();
+  const { players, prizes } = ladderInputs(state.participants, state.prizes);
   const tooMany = !run && players.length > LADDER_MAX_COLS;
 
-  if (run && ladderDone(run)) {
+  if (run && isDone(run)) {
     const wins = run.slots!.filter((id) => id !== null).length;
     els.currentPrize.textContent = "사다리 결과";
     els.progress.textContent = `당첨 ${wins}명 · 꽝 ${run.players.length - wins}명`;
@@ -799,9 +751,9 @@ function syncLadderControls() {
     els.progress.textContent = "";
   }
 
-  const locked = !!run && run.slots !== null;
-  const done = !!run && ladderDone(run);
-  const canLock = inStage && !!run && !locked && ladderPlaced(run);
+  const locked = !!run && isLocked(run);
+  const done = !!run && isDone(run);
+  const canLock = inStage && !!run && !locked && isPlaced(run);
   // Once every path is out, the same button reopens the result table.
   const canReveal = !!run && locked && !ladderBusy && (done || inStage);
   els.ladderLock.setAttribute("aria-disabled", canLock ? "false" : "true");
@@ -810,7 +762,7 @@ function syncLadderControls() {
   els.ladderNew.disabled = ladderInFlight();
   els.ladderDensity.value = ladderDensity;
   els.ladderDensity.disabled = ladderInFlight();
-  els.ladderFill.disabled = !run || locked || ladderPlaced(run);
+  els.ladderFill.disabled = !run || locked || isPlaced(run);
   const stageHint = inStage ? "" : "발표 모드에서 진행할 수 있습니다";
   els.ladderLock.title = stageHint;
   els.ladderReveal.title = done ? "" : stageHint;
@@ -818,7 +770,7 @@ function syncLadderControls() {
   if (tooMany) els.status.textContent = `사다리는 최대 ${LADDER_MAX_COLS}명까지 탈 수 있습니다.`;
   else if (players.length === 0) els.status.textContent = "남은 참가자가 없습니다.";
   else if (!run && prizes.length === 0) els.status.textContent = "남은 상품이 없습니다.";
-  else if (run && !locked && !ladderPlaced(run))
+  else if (run && !locked && !isPlaced(run))
     els.status.textContent =
       "명단에서 이름을 고른 뒤 위쪽 칸을 눌러 배치하세요. 배치된 칸을 다시 누르면 빠집니다.";
   else if (run && !locked)
@@ -832,40 +784,25 @@ function syncLadderControls() {
 /** Fresh rungs. An unlocked run keeps its placement; a finished one starts over. */
 function newLadder() {
   if (!ladderActive() || ladderInFlight()) return;
-  const run = ladderRun;
-  if (run && run.slots === null) {
-    run.ladder = generateRungs(run.players.length, LADDER_ROWS, ladderDensity);
-    run.edited = false;
-  } else {
-    ladderRun = buildLadderRun();
+  if (!ladderRun || !regenerateRungs(ladderRun, ladderDensity)) {
+    ladderRun = buildRun(state.participants, state.prizes, ladderDensity);
     ladderPick = null;
   }
   syncControls();
 }
 
-/** Lock placement and rungs, then draw the bottom slots — the only random step that decides. */
+/** "시작": lock the run, which draws its result. */
 function lockLadder() {
   unlockAudio();
-  const run = ladderRun;
-  if (els.ladderLock.getAttribute("aria-disabled") === "true" || !run || run.slots) return;
-  if (!ladderPlaced(run)) return;
+  if (els.ladderLock.getAttribute("aria-disabled") === "true") return;
+  if (!ladderRun || !lockRun(ladderRun)) return;
   ladderPick = null;
-  run.slots = shuffleSlots(
-    run.prizes.map((z) => z.id),
-    run.players.length,
-  );
-  run.traces = run.players.map((_, c) => traceLadder(run.ladder, c));
   syncControls();
 }
 
 /** Add or remove the rung at `at` on an unlocked run. False when the add is illegal. */
 function toggleLadderRung(run: LadderRun, at: Rung): boolean {
-  const next = toggleRung(run.ladder, at);
-  const legal = next !== run.ladder;
-  if (legal) {
-    run.ladder = next;
-    run.edited = true;
-  }
+  const legal = toggleRunRung(run, at);
   syncControls();
   if (!legal) els.status.textContent = "옆 가로줄과 같은 높이에는 놓을 수 없습니다.";
   return legal;
@@ -875,7 +812,7 @@ function toggleLadderRung(run: LadderRun, at: Rung): boolean {
 function onLadderCanvasClick(e: MouseEvent) {
   const run = ladderRun;
   // A double-click's second click would undo the first toggle.
-  if (!run || run.slots !== null || e.detail > 1) return;
+  if (!run || isLocked(run) || e.detail > 1) return;
   const canvas = els.ladderCanvas;
   const hit = rungAt(
     e.offsetX,
@@ -907,7 +844,7 @@ const LADDER_CURSOR_KEYS: Record<string, [number, number]> = {
 /** Keyboard rung editing: arrows move the cursor, Enter/Space toggles, until lock. */
 function onLadderCanvasKey(e: KeyboardEvent) {
   const run = ladderRun;
-  if (!run || run.slots !== null || run.ladder.cols < 2) return;
+  if (!run || isLocked(run) || run.ladder.cols < 2) return;
   if (e.altKey || e.ctrlKey || e.metaKey) return;
   const step = LADDER_CURSOR_KEYS[e.key];
   const toggle = e.key === "Enter" || e.key === " ";
@@ -933,7 +870,7 @@ function onLadderCanvasKey(e: KeyboardEvent) {
 function showLadderCursor(shown: boolean) {
   ladderCursorShown = shown;
   renderLadderFrame();
-  if (shown && ladderRun && ladderRun.slots === null && ladderRun.ladder.cols > 1) {
+  if (shown && ladderRun && !isLocked(ladderRun) && ladderRun.ladder.cols > 1) {
     ladderCursor = moveRungCursor(ladderCursor, 0, 0, ladderRun.ladder.cols, ladderRun.ladder.rows);
     announceLadderCursor(ladderRun);
   }
@@ -948,7 +885,7 @@ async function setLadderDensity(value: string) {
     ? (value as LadderDensity)
     : "normal";
   const before = ladderRun;
-  if (before && before.slots === null && before.edited && next !== ladderDensity) {
+  if (before && !isLocked(before) && before.edited && next !== ladderDensity) {
     const ok = await confirmModal(
       "가로줄 수를 바꾸면 직접 고친 가로줄이 사라지고 새 사다리가 만들어집니다. 계속할까요?",
     );
@@ -958,11 +895,7 @@ async function setLadderDensity(value: string) {
     }
   }
   ladderDensity = next;
-  const run = ladderRun;
-  if (run && run.slots === null) {
-    run.ladder = generateRungs(run.players.length, LADDER_ROWS, ladderDensity);
-    run.edited = false;
-  }
+  if (ladderRun) regenerateRungs(ladderRun, ladderDensity);
   syncControls();
 }
 
@@ -1003,11 +936,10 @@ function animateLadderPath(col: number, ms: number): Promise<void> {
  * false defers the fanfare to the caller (an instant batch would stack them).
  */
 function applyLadderReveal(run: LadderRun, col: number, celebrate: boolean): boolean {
-  run.revealed = run.revealed.map((r, c) => r || c === col);
+  const prize = revealAt(run, col);
   const playerId = run.placement[col];
-  const prizeId = run.slots![run.traces![col]!.endCol];
   const won =
-    !!playerId && !!prizeId && recordWin(state, playerId, prizeId, new Date().toISOString());
+    !!playerId && !!prize && recordWin(state, playerId, prize.id, new Date().toISOString());
   persist();
   if (won && celebrate) {
     if (state.settings.sound) playFanfare();
@@ -1023,7 +955,7 @@ function applyLadderReveal(run: LadderRun, col: number, celebrate: boolean): boo
 /** Play `cols` one after another; the table opens when the last path is out. */
 async function playLadderReveals(cols: number[], ms: number) {
   const run = ladderRun;
-  if (!run?.slots || ladderBusy) return;
+  if (!run || !isLocked(run) || ladderBusy) return;
   unlockAudio();
   // Slot buttons go disabled while busy and focus falls to <body>; hand it back after.
   const fromSlots = els.ladderSlots.contains(document.activeElement);
@@ -1045,7 +977,7 @@ async function playLadderReveals(cols: number[], ms: number) {
     syncControls();
   }
   if (instant && anyWin && state.settings.sound) playFanfare();
-  if (ladderDone(run)) openLadderResult(run);
+  if (isDone(run)) openLadderResult(run);
   else if (fromSlots) {
     const next = [...els.ladderSlots.children].find(
       (b): b is HTMLButtonElement => b instanceof HTMLButtonElement && !b.disabled,
@@ -1056,41 +988,35 @@ async function playLadderReveals(cols: number[], ms: number) {
 
 function revealLadderAt(col: number) {
   const run = ladderRun;
-  if (!run?.slots || run.revealed[col]) return;
+  if (!run || !isLocked(run) || run.revealed[col]) return;
   return playLadderReveals([col], ladderPathMs(false));
 }
 
 /** "전체 공개": the remaining players left to right; once done, reopen the table. */
 function revealLadder() {
   const run = ladderRun;
-  if (els.ladderReveal.getAttribute("aria-disabled") === "true" || !run || !run.slots) return;
-  if (ladderDone(run)) {
+  if (els.ladderReveal.getAttribute("aria-disabled") === "true" || !run || !isLocked(run)) return;
+  if (isDone(run)) {
     openLadderResult(run);
     return;
   }
-  const rest = run.placement.map((_, c) => c).filter((c) => !run.revealed[c]);
+  const rest = pendingCols(run);
   void playLadderReveals(rest, ladderPathMs(rest.length > 1));
 }
 
 /** "출발 칸 · 이름 → 결과" table, built with textContent only (names are user input). */
 function openLadderResult(run: LadderRun) {
-  const prizeName = new Map(run.prizes.map((z) => [z.id, z.name]));
   els.ladderResultBody.replaceChildren(
     ...run.placement.map((_, c) => {
-      const end = run.traces?.[c]?.endCol;
-      const prizeId = end === undefined ? null : (run.slots?.[end] ?? null);
+      const prize = prizeAt(run, c);
       const tr = document.createElement("tr");
-      const cells = [
-        String(c + 1),
-        playerAt(run, c)?.name ?? "",
-        prizeId === null ? "꽝" : (prizeName.get(prizeId) ?? ""),
-      ];
+      const cells = [String(c + 1), playerAt(run, c)?.name ?? "", prize ? prize.name : "꽝"];
       for (const text of cells) {
         const td = document.createElement("td");
         td.textContent = text;
         tr.append(td);
       }
-      tr.lastElementChild!.className = prizeId === null ? "is-blank" : "is-win";
+      tr.lastElementChild!.className = prize ? "is-win" : "is-blank";
       return tr;
     }),
   );
