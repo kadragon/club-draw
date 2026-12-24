@@ -55,7 +55,7 @@ worker/index.ts  →  src/picks.ts   (이 한 방향만. Worker는 브라우저 
 | `src/csv.ts` | `parseRoster`·`recordsToCSV` | ✅ 테스트됨 |
 | `src/state.ts` | localStorage 로드/저장(`club-draw:v1`), 부분/손상 페이로드 허용, `picks`·`session` 필드, 리셋·백업 복원, 누적 당첨 정규화 `normalizeWins`(모든 입력 경로 공용) | ✅ |
 | `src/session.ts` | 운영자 API 클라이언트(`openSession`·`closeSession`·`pullSnapshot`·`deleteSession`), 페이로드 빌드·에러 메시지 | ✅ 테스트됨 |
-| `src/session-flow.ts` | 세션 단계(`openRound`·`closeRound`·`pullRound`·`deleteRound`)의 요청 → `AppState` 반영. 응답을 기다리는 동안 초기화·복원·추첨이 끼어들었는지 여기서 재확인하고, 저장·렌더·문구는 `main.ts` | ✅ 테스트됨 |
+| `src/session-flow.ts` | 세션 단계(`openRound`·`closeRound`·`pullRound`·`deleteRound`)의 요청 → `AppState` 반영. 응답을 기다리는 동안 초기화·복원·추첨이 끼어들었는지 여기서 재확인하고(추첨 중이면 후보 변경·요청을 추첨이 끝날 때까지 미루거나 거절), 저장·렌더·문구는 `main.ts` | ✅ 테스트됨 |
 | `src/pick-client.ts` | 참가자 API 클라이언트, claim 토큰 저장 키(`club-draw:pick:{sessionId}`) | ✅ 테스트됨 |
 | `src/wheel.ts` | Canvas 렌더. 3시 기준 → `canvasAngle = φ − π/2` | 브라우저 |
 | `src/ladder-view.ts` | 사다리 Canvas 렌더(계산된 path만 그림), `rungAt` hit-test, `moveRungCursor` 키보드 가로줄 커서, `polylinePrefix` 경로 애니메이션, `createLadderScene` 뷰 모델(라벨·색·가림막·공개 경로 base + 이동 중 경로·커서 오버레이; base는 `LadderRunState` 필드·명부 참조가 바뀔 때만 재생성, 배열 readonly) | 브라우저(기하·뷰 모델 테스트됨) |

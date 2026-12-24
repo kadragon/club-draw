@@ -229,6 +229,7 @@ export function canDeleteParticipant(
  * become undrawn, records empty. Roster, prizes, carry-over, and settings stay.
  * The preference snapshot and session handle go too — they belong to the round
  * being reset, and a stale session would keep feeding its picks into the next one.
+ * `records` must be a new array, not an emptied one: `openRound` detects a reset by it.
  */
 export function resetSessionState(state: AppState): void {
   for (const p of state.participants) p.excluded = false;

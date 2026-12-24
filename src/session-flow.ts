@@ -15,32 +15,67 @@ import {
 import type { AppState } from "./state.js";
 import type { SessionRef } from "./types.js";
 
+/** What {@link openRound} needs from the caller while a draw may be running. */
+export interface OpenHooks {
+  /** Resolves once no draw is running (at once when none is). */
+  settled: () => Promise<void>;
+  /** The handle is in `state.session`: persist it now, a reload would lose the token. */
+  hold: () => void;
+}
+
+export type OpenOutcome =
+  | "opened"
+  /** Every participant or every prize was replaced meanwhile. */
+  | "roster-replaced"
+  /** The session results were reset meanwhile, which drops any session with them. */
+  | "reset";
+
 /**
- * Open a session for `payload` and make it the current one. `"roster-replaced"` when a
- * backup restore re-issued every participant id meanwhile: the server roster would match
- * nothing locally and every prize would silently fall back, so nothing is applied and
- * the orphan session is deleted.
+ * Open a session for `payload` and make it the current one. Nothing is applied when the
+ * round it was opened for is gone: the server roster or prizes would match nothing
+ * locally and every prize would silently fall back. The orphan session is then deleted.
+ *
+ * During a draw only the handle is stored; clearing the picks changes the pool, and
+ * deleting an orphan is a request, so both wait until the draw has settled.
  */
 export async function openRound(
   state: AppState,
   fetchFn: FetchLike,
   payload: SessionPayload,
-): Promise<"opened" | "roster-replaced"> {
+  { settled, hold }: OpenHooks,
+): Promise<OpenOutcome> {
+  const { records } = state;
+  const lost = (): Exclude<OpenOutcome, "opened"> | null => {
+    if (!sharesId(payload.participants, state.participants)) return "roster-replaced";
+    if (!sharesId(payload.prizes, state.prizes)) return "roster-replaced";
+    // A reset keeps the ids but always starts a new records array.
+    return state.records === records ? null : "reset";
+  };
+
   const { sessionId, adminToken } = await openSession(fetchFn, payload);
-  const known = new Set(state.participants.map((p) => p.id));
-  if (!payload.participants.some((p) => known.has(p.id))) {
+  const outcome = lost();
+  if (outcome === null) {
+    state.session = { id: sessionId, adminToken, closedAt: null };
+    hold();
+  }
+  await settled();
+  if (outcome !== null) {
     // The token is dropped here, so this is the last chance to remove the orphan.
     try {
       await deleteSession(fetchFn, sessionId, adminToken);
     } catch (err) {
       console.warn("orphan session delete failed:", err);
     }
-    return "roster-replaced";
+    return outcome;
   }
   // Picks from any earlier round belong to that round's session, not this one.
-  state.session = { id: sessionId, adminToken, closedAt: null };
   state.picks = {};
   return "opened";
+}
+
+function sharesId(sent: readonly { id: string }[], local: readonly { id: string }[]): boolean {
+  const known = new Set(local.map((e) => e.id));
+  return sent.some((e) => known.has(e.id));
 }
 
 /** Stop submissions and stamp the handle. A dropped handle is stamped harmlessly. */
