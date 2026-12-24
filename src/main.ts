@@ -1330,7 +1330,10 @@ els.sessionClose.addEventListener("click", () => {
   const s = state.session;
   if (!s) return;
   void runSessionStep(async () => {
-    await closeRound(fetchApi, s);
+    if ((await closeRound(fetchApi, s, spinLocked)) === "draw-locked") {
+      els.sessionMsg.textContent = "추첨 중에는 마감할 수 없습니다. 멈춘 뒤 다시 마감하세요.";
+      return;
+    }
     persist();
     // Close and pull are one operator intent; a failed pull leaves the retry button.
     await pullPicks();
@@ -1346,7 +1349,12 @@ els.sessionDelete.addEventListener("click", async () => {
     return;
   }
   void runSessionStep(async () => {
-    if (!(await deleteRound(state, fetchApi, s))) return;
+    const outcome = await deleteRound(state, fetchApi, s, spinLocked);
+    if (outcome === "stale") return;
+    if (outcome === "draw-locked") {
+      els.sessionMsg.textContent = "추첨 중에는 삭제할 수 없습니다. 멈춘 뒤 다시 삭제하세요.";
+      return;
+    }
     persist();
     renderSession();
     els.sessionMsg.textContent = "서버에서 세션을 삭제했습니다.";
