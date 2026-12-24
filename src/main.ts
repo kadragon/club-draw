@@ -66,15 +66,11 @@ import { createMotionPreference } from "./motion.js";
 import { drawQr } from "./qr.js";
 import {
   buildSessionPayload,
-  closeSession,
-  countPickers,
-  deleteSession,
-  openSession,
   pickUrl,
-  pullSnapshot,
   sessionDiscardWarning,
   sessionErrorMessage,
 } from "./session.js";
+import { closeRound, deleteRound, openRound, pullRound } from "./session-flow.js";
 import { playFanfare, playTick, unlockAudio } from "./sound.js";
 import {
   type AppState,
@@ -1080,22 +1076,19 @@ async function runSessionStep(step: () => Promise<void>) {
   }
 }
 
-/** Replace local picks with the closed session's snapshot. Pools change, so it is wheel geometry. */
+/** Pull the closed session's picks. Pools change, so it is wheel geometry: full re-render. */
 async function pullPicks() {
   const s = state.session;
   if (!s) return;
-  const snap = await pullSnapshot(fetchApi, s.id, s.adminToken);
-  // The request is awaited: the session may have been reset, or a spin started, meanwhile.
-  if (state.session !== s) return;
-  if (spinLocked()) {
+  const pulled = await pullRound(state, fetchApi, s, spinLocked);
+  if (pulled.kind === "stale") return;
+  if (pulled.kind === "draw-locked") {
     els.sessionMsg.textContent = "추첨 중에는 반영할 수 없습니다. 멈춘 뒤 다시 가져오세요.";
     return;
   }
-  state.picks = snap.picks;
-  s.closedAt = snap.closedAt;
   persist();
   renderAll();
-  els.sessionMsg.textContent = `${countPickers(snap.picks)}명의 선택을 반영했습니다. 이제 네트워크 없이 추첨할 수 있습니다.`;
+  els.sessionMsg.textContent = `${pulled.pickers}명의 선택을 반영했습니다. 이제 네트워크 없이 추첨할 수 있습니다.`;
 }
 
 // ── Draw flow ───────────────────────────────────────────────────────────────
@@ -1367,23 +1360,10 @@ els.sessionOpen.addEventListener("click", () => {
     return;
   }
   void runSessionStep(async () => {
-    const { sessionId, adminToken } = await openSession(fetchApi, built.payload);
-    // The request is awaited. A backup restore meanwhile re-issued every id, so the
-    // server roster would match nothing locally and every prize would silently fall back.
-    const known = new Set(state.participants.map((p) => p.id));
-    if (!built.payload.participants.some((p) => known.has(p.id))) {
-      // The token is dropped here, so this is the last chance to remove the orphan.
-      try {
-        await deleteSession(fetchApi, sessionId, adminToken);
-      } catch (err) {
-        console.warn("orphan session delete failed:", err);
-      }
+    if ((await openRound(state, fetchApi, built.payload)) === "roster-replaced") {
       els.sessionMsg.textContent = "요청 중 명단이 교체되었습니다. 세션을 다시 개설하세요.";
       return;
     }
-    // Picks from any earlier round belong to that round's session, not this one.
-    state.session = { id: sessionId, adminToken, closedAt: null };
-    state.picks = {};
     persist();
     // Never rebuild the wheel mid-spin/reveal: the landing wedge must stay the drawn one.
     // The token is already saved; the post-reveal advance re-renders the cleared pools.
@@ -1396,8 +1376,7 @@ els.sessionClose.addEventListener("click", () => {
   const s = state.session;
   if (!s) return;
   void runSessionStep(async () => {
-    const { closedAt } = await closeSession(fetchApi, s.id, s.adminToken);
-    s.closedAt = closedAt;
+    await closeRound(fetchApi, s);
     persist();
     // Close and pull are one operator intent; a failed pull leaves the retry button.
     await pullPicks();
@@ -1413,11 +1392,7 @@ els.sessionDelete.addEventListener("click", async () => {
     return;
   }
   void runSessionStep(async () => {
-    await deleteSession(fetchApi, s.id, s.adminToken);
-    // The request is awaited: a reset or a new session meanwhile owns the handle now.
-    if (state.session !== s) return;
-    // Pulled picks stay: they are local and the draw runs offline from them.
-    state.session = null;
+    if (!(await deleteRound(state, fetchApi, s))) return;
     persist();
     renderSession();
     els.sessionMsg.textContent = "서버에서 세션을 삭제했습니다.";

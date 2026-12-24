@@ -28,6 +28,7 @@ draw.ts  ladder.ts  csv.ts  state.ts   순수 로직 / 영속화. DOM 의존 없
    │                ↑
    │            session.ts   운영자 API 클라이언트(fetch 주입). state.readPicks 사용.
    │                ↑
+   │            session-flow.ts  요청 뒤 AppState 반영. session·state만 사용.
    │            pick-client.ts  참가자 API 클라이언트·claim 저장 형식. session.request 재사용.
    │                ↑
 wheel.ts ladder-view.ts confetti.ts sound.ts motion.ts qr.ts   ui.ts
@@ -54,6 +55,7 @@ worker/index.ts  →  src/picks.ts   (이 한 방향만. Worker는 브라우저 
 | `src/csv.ts` | `parseRoster`·`recordsToCSV` | ✅ 테스트됨 |
 | `src/state.ts` | localStorage 로드/저장(`club-draw:v1`), 부분/손상 페이로드 허용, `picks`·`session` 필드, 리셋·백업 복원 | ✅ |
 | `src/session.ts` | 운영자 API 클라이언트(`openSession`·`closeSession`·`pullSnapshot`·`deleteSession`), 페이로드 빌드·에러 메시지 | ✅ 테스트됨 |
+| `src/session-flow.ts` | 세션 단계(`openRound`·`closeRound`·`pullRound`·`deleteRound`)의 요청 → `AppState` 반영. 응답을 기다리는 동안 초기화·복원·추첨이 끼어들었는지 여기서 재확인하고, 저장·렌더·문구는 `main.ts` | ✅ 테스트됨 |
 | `src/pick-client.ts` | 참가자 API 클라이언트, claim 토큰 저장 키(`club-draw:pick:{sessionId}`) | ✅ 테스트됨 |
 | `src/wheel.ts` | Canvas 렌더. 3시 기준 → `canvasAngle = φ − π/2` | 브라우저 |
 | `src/ladder-view.ts` | 사다리 Canvas 렌더(계산된 path만 그림), `rungAt` hit-test, `moveRungCursor` 키보드 가로줄 커서, `polylinePrefix` 경로 애니메이션, `ladderFrame` 프레임 오버레이(이동 중 경로·커서), 캐시 base 신선도 `ladderBaseKey`·`ladderBaseFresh`(`LadderRunState` 참조 `===` 비교, 배열 readonly) | 브라우저(기하·오버레이 함수 테스트됨) |

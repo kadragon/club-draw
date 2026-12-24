@@ -1,0 +1,177 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FetchLike, SessionPayload } from "../src/session.js";
+import { closeRound, deleteRound, openRound, pullRound } from "../src/session-flow.js";
+import { type AppState, applyBackupData, defaultState, resetSessionState } from "../src/state.js";
+import type { SessionRef } from "../src/types.js";
+
+const CLOSED_AT = "2026-01-02T03:04:05.000Z";
+const free = () => false;
+
+function appState(): AppState {
+  return {
+    ...defaultState(),
+    participants: [
+      { id: "p1", name: "A", cumulativeWins: 0 },
+      { id: "p2", name: "B", cumulativeWins: 0 },
+    ],
+    prizes: [{ id: "x", name: "X" }],
+    picks: { x: ["p1"] },
+  };
+}
+
+const payload: SessionPayload = {
+  participants: [
+    { id: "p1", name: "A" },
+    { id: "p2", name: "B" },
+  ],
+  prizes: [{ id: "x", name: "X" }],
+};
+
+const handle = (closedAt: string | null = null): SessionRef => ({
+  id: "s1",
+  adminToken: "tok",
+  closedAt,
+});
+
+/**
+ * Answers one JSON body per request, in order, logging `METHOD url`. `meanwhile` runs
+ * while the first request is in flight: what the operator does during the await.
+ */
+function server(replies: [status: number, body: unknown][], meanwhile: () => void = () => {}) {
+  const calls: string[] = [];
+  const fetchFn: FetchLike = async (url, init) => {
+    const [status, body] = replies[calls.length]!;
+    calls.push(`${init?.method} ${url}`);
+    if (calls.length === 1) meanwhile();
+    return new Response(JSON.stringify(body), { status });
+  };
+  return { fetchFn, calls };
+}
+
+const opened: [number, unknown] = [201, { sessionId: "s1", adminToken: "tok" }];
+const snapshot: [number, unknown] = [200, { closedAt: CLOSED_AT, picks: { x: ["p1", "p2"] } }];
+const restoreBackup = (state: AppState) =>
+  applyBackupData(state, {
+    participants: [{ name: "A", cumulativeWins: 0 }],
+    prizes: [{ name: "X" }],
+  });
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("openRound", () => {
+  it("stores the new handle and clears picks from the earlier round", async () => {
+    const state = appState();
+    const { fetchFn, calls } = server([opened]);
+    expect(await openRound(state, fetchFn, payload)).toBe("opened");
+    expect(state.session).toEqual({ id: "s1", adminToken: "tok", closedAt: null });
+    expect(state.picks).toEqual({});
+    expect(calls).toEqual(["POST /api/session"]);
+  });
+
+  it("still opens when only part of the roster is left", async () => {
+    const state = appState();
+    const { fetchFn } = server([opened], () => {
+      state.participants = state.participants.filter((p) => p.id === "p2");
+    });
+    expect(await openRound(state, fetchFn, payload)).toBe("opened");
+  });
+
+  it("deletes the orphan and applies nothing when a restore replaced the roster", async () => {
+    const state = appState();
+    const { fetchFn, calls } = server([opened, [200, { deleted: true }]], () =>
+      restoreBackup(state),
+    );
+    expect(await openRound(state, fetchFn, payload)).toBe("roster-replaced");
+    expect(state.session).toBeNull();
+    expect(calls).toEqual(["POST /api/session", "DELETE /api/session/s1"]);
+  });
+
+  it("reports the replaced roster even when the orphan cannot be deleted", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const state = appState();
+    const { fetchFn } = server([opened, [500, { error: "boom" }]], () => restoreBackup(state));
+    expect(await openRound(state, fetchFn, payload)).toBe("roster-replaced");
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it("a failed request changes nothing", async () => {
+    const state = appState();
+    const { fetchFn } = server([[400, { error: "invalid-prizes" }]]);
+    await expect(openRound(state, fetchFn, payload)).rejects.toMatchObject({
+      code: "invalid-prizes",
+    });
+    expect(state).toEqual(appState());
+  });
+});
+
+describe("closeRound", () => {
+  it("stamps the server's closing time on the handle", async () => {
+    const s = handle();
+    await closeRound(server([[200, { closedAt: CLOSED_AT }]]).fetchFn, s);
+    expect(s.closedAt).toBe(CLOSED_AT);
+  });
+});
+
+describe("pullRound", () => {
+  it("applies the snapshot and counts distinct pickers", async () => {
+    const s = handle(CLOSED_AT);
+    const state = { ...appState(), session: s };
+    expect(await pullRound(state, server([snapshot]).fetchFn, s, free)).toEqual({
+      kind: "applied",
+      pickers: 2,
+    });
+    expect(state.picks).toEqual({ x: ["p1", "p2"] });
+    expect(s.closedAt).toBe(CLOSED_AT);
+  });
+
+  it("applies nothing once a reset dropped the handle", async () => {
+    const s = handle(CLOSED_AT);
+    const state = { ...appState(), session: s };
+    const { fetchFn } = server([snapshot], () => resetSessionState(state));
+    expect(await pullRound(state, fetchFn, s, free)).toEqual({ kind: "stale" });
+    expect(state.picks).toEqual({});
+  });
+
+  it("applies nothing to a draw that started meanwhile", async () => {
+    const s = handle();
+    const state = { ...appState(), session: s };
+    let drawing = false;
+    const { fetchFn } = server([snapshot], () => {
+      drawing = true;
+    });
+    expect(await pullRound(state, fetchFn, s, () => drawing)).toEqual({ kind: "draw-locked" });
+    expect(state.picks).toEqual({ x: ["p1"] });
+    expect(s.closedAt).toBeNull();
+  });
+});
+
+describe("deleteRound", () => {
+  it("drops the handle and keeps the pulled picks", async () => {
+    const s = handle(CLOSED_AT);
+    const state = { ...appState(), session: s };
+    const { fetchFn, calls } = server([[200, { deleted: true }]]);
+    expect(await deleteRound(state, fetchFn, s)).toBe(true);
+    expect(state.session).toBeNull();
+    expect(state.picks).toEqual({ x: ["p1"] });
+    expect(calls).toEqual(["DELETE /api/session/s1"]);
+  });
+
+  it("leaves a handle that took over meanwhile", async () => {
+    const s = handle(CLOSED_AT);
+    const next: SessionRef = { ...handle(), id: "s2" };
+    const state: AppState = { ...appState(), session: s };
+    const { fetchFn } = server([[200, { deleted: true }]], () => {
+      state.session = next;
+    });
+    expect(await deleteRound(state, fetchFn, s)).toBe(false);
+    expect(state.session).toBe(next);
+  });
+
+  it("keeps the handle when the server refuses", async () => {
+    const s = handle(CLOSED_AT);
+    const state = { ...appState(), session: s };
+    const { fetchFn } = server([[401, { error: "unauthorized" }]]);
+    await expect(deleteRound(state, fetchFn, s)).rejects.toMatchObject({ code: "unauthorized" });
+    expect(state.session).toBe(s);
+  });
+});
