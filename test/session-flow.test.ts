@@ -7,6 +7,21 @@ import type { SessionRef } from "../src/types.js";
 const CLOSED_AT = "2026-01-02T03:04:05.000Z";
 const free = () => false;
 
+/** No draw running. `hold` is a spy, so a test can see when the handle was stored. */
+const idle = () => ({ settled: () => Promise.resolve(), hold: vi.fn() });
+
+/** A draw that runs until `finish()`. */
+function runningDraw() {
+  let finish = () => {};
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  return { settled: () => done, hold: vi.fn(), finish };
+}
+
+/** Let every already-resolved await run. */
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 function appState(): AppState {
   return {
     ...defaultState(),
@@ -62,7 +77,7 @@ describe("openRound", () => {
   it("stores the new handle and clears picks from the earlier round", async () => {
     const state = appState();
     const { fetchFn, calls } = server([opened]);
-    expect(await openRound(state, fetchFn, payload)).toBe("opened");
+    expect(await openRound(state, fetchFn, payload, idle())).toBe("opened");
     expect(state.session).toEqual({ id: "s1", adminToken: "tok", closedAt: null });
     expect(state.picks).toEqual({});
     expect(calls).toEqual(["POST /api/session"]);
@@ -73,7 +88,7 @@ describe("openRound", () => {
     const { fetchFn } = server([opened], () => {
       state.participants = state.participants.filter((p) => p.id === "p2");
     });
-    expect(await openRound(state, fetchFn, payload)).toBe("opened");
+    expect(await openRound(state, fetchFn, payload, idle())).toBe("opened");
   });
 
   it("deletes the orphan and applies nothing when a restore replaced the roster", async () => {
@@ -81,7 +96,7 @@ describe("openRound", () => {
     const { fetchFn, calls } = server([opened, [200, { deleted: true }]], () =>
       restoreBackup(state),
     );
-    expect(await openRound(state, fetchFn, payload)).toBe("roster-replaced");
+    expect(await openRound(state, fetchFn, payload, idle())).toBe("roster-replaced");
     expect(state.session).toBeNull();
     expect(calls).toEqual(["POST /api/session", "DELETE /api/session/s1"]);
   });
@@ -90,14 +105,64 @@ describe("openRound", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const state = appState();
     const { fetchFn } = server([opened, [500, { error: "boom" }]], () => restoreBackup(state));
-    expect(await openRound(state, fetchFn, payload)).toBe("roster-replaced");
+    expect(await openRound(state, fetchFn, payload, idle())).toBe("roster-replaced");
     expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the pool until a running draw settles, but stores the handle at once", async () => {
+    const state = appState();
+    const draw = runningDraw();
+    const { fetchFn } = server([opened]);
+    const result = openRound(state, fetchFn, payload, draw);
+    await flush();
+    expect(state.picks).toEqual({ x: ["p1"] });
+    expect(state.session).toEqual({ id: "s1", adminToken: "tok", closedAt: null });
+    expect(draw.hold).toHaveBeenCalledOnce();
+    draw.finish();
+    expect(await result).toBe("opened");
+    expect(state.picks).toEqual({});
+  });
+
+  it("discards the answer and deletes the orphan after a reset", async () => {
+    const state = appState();
+    const draw = idle();
+    const { fetchFn, calls } = server([opened, [200, { deleted: true }]], () =>
+      resetSessionState(state),
+    );
+    expect(await openRound(state, fetchFn, payload, draw)).toBe("reset");
+    expect(state.session).toBeNull();
+    expect(draw.hold).not.toHaveBeenCalled();
+    expect(calls).toEqual(["POST /api/session", "DELETE /api/session/s1"]);
+  });
+
+  it("does not delete the orphan while a draw is running", async () => {
+    const state = appState();
+    const draw = runningDraw();
+    const { fetchFn, calls } = server([opened, [200, { deleted: true }]], () =>
+      resetSessionState(state),
+    );
+    const result = openRound(state, fetchFn, payload, draw);
+    await flush();
+    expect(calls).toEqual(["POST /api/session"]);
+    draw.finish();
+    expect(await result).toBe("reset");
+    expect(calls).toEqual(["POST /api/session", "DELETE /api/session/s1"]);
+  });
+
+  it("treats an answer whose prizes are all gone like a replaced roster", async () => {
+    const state = appState();
+    const { fetchFn, calls } = server([opened, [200, { deleted: true }]], () => {
+      state.prizes = [{ id: "y", name: "Y" }];
+    });
+    expect(await openRound(state, fetchFn, payload, idle())).toBe("roster-replaced");
+    expect(state.session).toBeNull();
+    expect(calls).toEqual(["POST /api/session", "DELETE /api/session/s1"]);
   });
 
   it("a failed request changes nothing", async () => {
     const state = appState();
     const { fetchFn } = server([[400, { error: "invalid-prizes" }]]);
-    await expect(openRound(state, fetchFn, payload)).rejects.toMatchObject({
+    await expect(openRound(state, fetchFn, payload, idle())).rejects.toMatchObject({
       code: "invalid-prizes",
     });
     expect(state).toEqual(appState());
@@ -130,6 +195,16 @@ describe("pullRound", () => {
     const { fetchFn } = server([snapshot], () => resetSessionState(state));
     expect(await pullRound(state, fetchFn, s, free)).toEqual({ kind: "stale" });
     expect(state.picks).toEqual({});
+  });
+
+  it("sends no request while a draw is running, and pulls once it has settled", async () => {
+    const s = handle(CLOSED_AT);
+    const state = { ...appState(), session: s };
+    const { fetchFn, calls } = server([snapshot]);
+    expect(await pullRound(state, fetchFn, s, () => true)).toEqual({ kind: "draw-locked" });
+    expect(calls).toEqual([]);
+    expect(await pullRound(state, fetchFn, s, free)).toMatchObject({ kind: "applied" });
+    expect(calls).toEqual(["GET /api/session/s1/snapshot"]);
   });
 
   it("applies nothing to a draw that started meanwhile", async () => {

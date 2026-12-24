@@ -173,8 +173,15 @@ const els = {
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+/**
+ * True while a new session waits for a draw to settle before the earlier round's picks
+ * are cleared. The running draw still needs them in memory, but a reload must not pair
+ * them with the new session, so no save may include them.
+ */
+let picksExpired = false;
+
 function persist() {
-  saveState(state);
+  saveState(picksExpired ? { ...state, picks: {} } : state);
 }
 
 /** Trigger a file download in the browser without any server round-trip. */
@@ -276,6 +283,22 @@ function rebuildWheel() {
 let isRevealing = false;
 function spinLocked(): boolean {
   return wheel.isSpinning() || isRevealing || ladderInFlight();
+}
+
+let onDrawSettled: (() => void)[] = [];
+
+/** Resolves once no draw is running; at once when none is. */
+function drawSettled(): Promise<void> {
+  if (!spinLocked()) return Promise.resolve();
+  return new Promise((resolve) => onDrawSettled.push(resolve));
+}
+
+/** Call wherever a draw can end. Waiters run after the current task, so a win is recorded first. */
+function notifyDrawSettled() {
+  if (spinLocked()) return;
+  const waiting = onDrawSettled;
+  onDrawSettled = [];
+  for (const resolve of waiting) resolve();
 }
 
 const motion = createMotionPreference();
@@ -878,6 +901,7 @@ async function playLadderReveals(cols: number[], ms: number) {
   } finally {
     ladderBusy = false;
     ladderAnim = null;
+    notifyDrawSettled();
     syncControls();
   }
   if (instant && anyWin && state.settings.sound) playFanfare();
@@ -984,6 +1008,19 @@ async function runSessionStep(step: () => Promise<void>) {
   }
 }
 
+/**
+ * Show pools that a session step just changed. Behind the winner modal the wheel still
+ * shows the drawn wedge, so it is left alone; closing the modal rebuilds it.
+ */
+function renderPools() {
+  if (els.overlay.hidden) {
+    renderAll();
+    return;
+  }
+  renderPrizes();
+  renderSession();
+}
+
 /** Pull the closed session's picks. Pools change, so it is wheel geometry: full re-render. */
 async function pullPicks() {
   const s = state.session;
@@ -995,7 +1032,7 @@ async function pullPicks() {
     return;
   }
   persist();
-  renderAll();
+  renderPools();
   els.sessionMsg.textContent = `${pulled.pickers}명의 선택을 반영했습니다. 이제 네트워크 없이 추첨할 수 있습니다.`;
 }
 
@@ -1074,6 +1111,7 @@ function spin() {
       const beat = 700;
       window.setTimeout(() => {
         isRevealing = false;
+        notifyDrawSettled();
         onWin(result.winner.id, prize.id);
       }, beat);
     },
@@ -1267,15 +1305,24 @@ els.sessionOpen.addEventListener("click", () => {
     return;
   }
   void runSessionStep(async () => {
-    if ((await openRound(state, fetchApi, built.payload)) === "roster-replaced") {
-      els.sessionMsg.textContent = "요청 중 명단이 교체되었습니다. 세션을 다시 개설하세요.";
+    const outcome = await openRound(state, fetchApi, built.payload, {
+      settled: drawSettled,
+      hold: () => {
+        picksExpired = true;
+        persist();
+        renderSession();
+      },
+    });
+    picksExpired = false;
+    if (outcome !== "opened") {
+      els.sessionMsg.textContent =
+        outcome === "reset"
+          ? "요청 중 세션이 초기화되었습니다. 세션을 다시 개설하세요."
+          : "요청 중 명단이나 상품이 교체되었습니다. 세션을 다시 개설하세요.";
       return;
     }
     persist();
-    // Never rebuild the wheel mid-spin/reveal: the landing wedge must stay the drawn one.
-    // The token is already saved; the post-reveal advance re-renders the cleared pools.
-    if (spinLocked()) renderSession();
-    else renderAll();
+    renderPools();
     els.sessionMsg.textContent = "세션을 열었습니다. 운영자 토큰을 복사해 보관하세요.";
   });
 });
