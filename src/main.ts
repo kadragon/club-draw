@@ -1474,6 +1474,17 @@ els.resultCopy.addEventListener("click", async () => {
   }
 });
 
+/** After a reset or restore: clear what still shows the old round, then save and redraw. */
+function showNewRound() {
+  els.sessionMsg.textContent = "";
+  ladderRun = null;
+  els.overlay.hidden = true;
+  wheel.setHighlight(null); // drop any lingering reveal spotlight before rebuilding
+  closeResult(); // result modal may hold now-stale roster/records
+  persist();
+  renderAll();
+}
+
 els.resetSession.addEventListener("click", async () => {
   if (spinLocked()) return;
   if (
@@ -1485,13 +1496,7 @@ els.resetSession.addEventListener("click", async () => {
   )
     return;
   resetSessionState(state);
-  els.sessionMsg.textContent = "";
-  ladderRun = null;
-  els.overlay.hidden = true;
-  wheel.setHighlight(null); // drop any lingering reveal spotlight before rebuilding
-  closeResult(); // result modal may hold now-stale roster/records
-  persist();
-  renderAll();
+  showNewRound();
 });
 
 // ── Backup / Restore ─────────────────────────────────────────────────────────
@@ -1524,14 +1529,8 @@ async function applyRestore(token: string) {
   )
     return;
   applyBackupData(state, data);
-  els.sessionMsg.textContent = "";
-  ladderRun = null;
-  els.overlay.hidden = true;
-  wheel.setHighlight(null);
-  closeResult();
+  showNewRound();
   els.restoreText.value = "";
-  persist();
-  renderAll();
   els.status.textContent = `복원 완료 — 참가자 ${state.participants.length}명, 상품 ${state.prizes.length}개`;
 }
 
