@@ -80,8 +80,12 @@ export interface RosterRow {
   cumulativeWins: number;
 }
 
-/** Leading characters Excel/Sheets treat as a formula — neutralized on export. */
-const FORMULA_LEAD = /^[=+\-@\t\r]/;
+/**
+ * What the export guards: a leading character Excel/Sheets treat as a formula, also
+ * behind apostrophes of the value's own. Guarding those too keeps {@link unguard} from
+ * taking such an apostrophe for the guard.
+ */
+const GUARDED_LEAD = /^'*[=+\-@\t\r]/;
 
 /**
  * Parse CSV text into rows of fields. RFC-4180-ish: double-quoted fields may
@@ -152,12 +156,12 @@ function csvField(value: string): string {
 
 /** Neutralize CSV formula injection, then quote. The guard is reversed by {@link unguard}. */
 function guardField(value: string): string {
-  return csvField(FORMULA_LEAD.test(value) ? `'${value}` : value);
+  return csvField(GUARDED_LEAD.test(value) ? `'${value}` : value);
 }
 
-/** Reverse {@link guardField}: drop a leading apostrophe only when it shields a formula char. */
+/** Reverse {@link guardField}: drop one leading apostrophe, only when it guards the rest. */
 function unguard(value: string): string {
-  if (value[0] === "'" && FORMULA_LEAD.test(value.slice(1))) return value.slice(1);
+  if (value[0] === "'" && GUARDED_LEAD.test(value.slice(1))) return value.slice(1);
   return value;
 }
 

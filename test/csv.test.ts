@@ -93,6 +93,14 @@ describe("CSV formula injection (export hardening)", () => {
     expect(parseRoster(csv)).toEqual([{ name: "=SUM(A1)", cumulativeWins: 0 }]);
   });
 
+  it("keeps an apostrophe that belongs to the name in front of a formula sign", () => {
+    const names = ["+Kim", "'+Kim", "''+Kim"];
+    const ps: Participant[] = names.map((name) => ({ id: name, name, cumulativeWins: 0 }));
+    const csv = participantsToCSV(ps);
+    expect(csv.split("\n").slice(1)).toEqual(["'+Kim,0", "''+Kim,0", "'''+Kim,0"]);
+    expect(parseRoster(csv).map((r) => r.name)).toEqual(names);
+  });
+
   it("guards record export fields starting with = + - @", () => {
     const csv = recordsToCSV([{ prize: "@cmd", winner: "-2+3", at: "2026-01-01" }]);
     expect(csv.split("\n")[1]).toBe("'@cmd,'-2+3,2026-01-01");
