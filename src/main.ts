@@ -85,6 +85,7 @@ import {
   resetSessionState,
   SPIN_MS_MAX,
   SPIN_MS_MIN,
+  saveLeftHandle,
   saveState,
   setParticipantWins,
 } from "./state.js";
@@ -1012,7 +1013,7 @@ async function runSessionStep(step: () => Promise<void>) {
   if (failure !== null) els.sessionMsg.textContent = failure;
   // A failed delete left a handle that is not saved yet. Any other failure leaves nothing to
   // save, and saving anyway would overwrite what another tab stored meanwhile.
-  if (state.session?.deleteOnly && state.session !== before) persist();
+  if (state.session?.deleteOnly && state.session !== before) saveLeftHandle(state.session);
   renderSession();
 }
 
