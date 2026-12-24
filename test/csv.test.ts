@@ -44,6 +44,20 @@ describe("parseRoster", () => {
     ]);
   });
 
+  it.each([
+    ["Name,3", { name: "Name", cumulativeWins: 3 }],
+    ["name, 0 ", { name: "name", cumulativeWins: 0 }],
+  ])("imports a first person called name with a count: %s", (row, person) => {
+    expect(parseRoster(`${row}\nKim,0`)).toEqual([person, { name: "Kim", cumulativeWins: 0 }]);
+  });
+
+  it.each(["name", "Name,", "name,cumulativeWins", "name,cumulativeWins,apostrophes-guarded"])(
+    "still reads %s as a header",
+    (header) => {
+      expect(parseRoster(`${header}\nKim,1`)).toEqual([{ name: "Kim", cumulativeWins: 1 }]);
+    },
+  );
+
   it("defaults non-numeric or negative cumulative to 0", () => {
     expect(parseRoster("Alice,foo\nBob,-4")).toEqual([
       { name: "Alice", cumulativeWins: 0 },

@@ -176,14 +176,18 @@ function unguard(value: string, apostrophesGuarded: boolean): string {
   return guarded ? rest : value;
 }
 
-const HEADER_RE = /^\s*name\s*$/i;
+/** A `name` record is a header unless its second field is a count: then it is a person. */
+function isHeaderRow(name: string, wins: string): boolean {
+  return /^name$/i.test(name) && (wins === "" || Number.isNaN(Number(wins)));
+}
 
 /**
  * Parse a pasted roster or imported CSV into rows.
  *
  * Accepts one entry per record as `name` or `name,cumulativeWins`. Blank records
- * are skipped; a `name[,...]` header on the first non-blank record is ignored. Missing/non-numeric/negative
- * cumulative values default to 0. A formula-guard apostrophe (see export) is reversed.
+ * are skipped; a `name[,...]` header on the first non-blank record is ignored, but `name,3` is
+ * a person. Missing/non-numeric/negative cumulative values default to 0. A formula-guard
+ * apostrophe (see export) is reversed.
  */
 export function parseRoster(text: string): RosterRow[] {
   const rows: RosterRow[] = [];
@@ -191,8 +195,9 @@ export function parseRoster(text: string): RosterRow[] {
   let apostrophesGuarded = false;
   for (const fields of parseCsv(text)) {
     const rawName = (fields[0] ?? "").trim();
-    if (rawName === "" && (fields[1] ?? "").trim() === "") continue; // blank record
-    const isHeader = first && HEADER_RE.test(rawName);
+    const rawWins = (fields[1] ?? "").trim();
+    if (rawName === "" && rawWins === "") continue; // blank record
+    const isHeader = first && isHeaderRow(rawName, rawWins);
     first = false;
     if (isHeader) {
       apostrophesGuarded = fields[2]?.trim() === APOSTROPHES_GUARDED;
@@ -200,7 +205,7 @@ export function parseRoster(text: string): RosterRow[] {
     }
     const name = unguard(rawName, apostrophesGuarded).trim();
     if (name === "") continue;
-    rows.push({ name, cumulativeWins: normalizeWins(Number((fields[1] ?? "").trim())) });
+    rows.push({ name, cumulativeWins: normalizeWins(Number(rawWins)) });
   }
   return rows;
 }
