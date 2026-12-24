@@ -32,7 +32,7 @@ export async function attemptStep(
     await step();
     return null;
   } catch (err) {
-    // Only a delete can run on, or leave behind, a delete-only handle.
+    // Only a delete, of the session or of an open's orphan, can run on or leave this handle.
     if (state.session?.deleteOnly) return `${sessionErrorMessage(err)} ${NAMES_LEFT_NOTICE}`;
     // A reset or restore always starts a new records array.
     return state.records === records ? sessionErrorMessage(err) : null;
@@ -57,7 +57,8 @@ export type OpenOutcome =
 /**
  * Open a session for `payload` and make it the current one. Nothing is applied when the
  * round it was opened for is gone: the server roster or prizes would match nothing
- * locally and every prize would silently fall back. The orphan session is then deleted.
+ * locally and every prize would silently fall back. The orphan session is then deleted;
+ * a delete that fails throws, see {@link eraseSession}.
  *
  * During a draw only the handle is stored; clearing the picks changes the pool, and
  * deleting an orphan is a request, so both wait until the draw has settled.
@@ -84,12 +85,8 @@ export async function openRound(
   }
   await settled();
   if (outcome !== null) {
-    // The token is dropped here, so this is the last chance to remove the orphan.
-    try {
-      await deleteSession(fetchFn, sessionId, adminToken);
-    } catch (err) {
-      console.warn("orphan session delete failed:", err);
-    }
+    const orphan: SessionRef = { id: sessionId, adminToken, closedAt: null };
+    await eraseSession(state, fetchFn, orphan);
     return outcome;
   }
   // Picks from any earlier round belong to that round's session, not this one.
@@ -141,12 +138,27 @@ export async function pullRound(
 }
 
 /**
+ * Delete the session on the server. Nothing there expires, and the handle holds the only
+ * token. When the request fails and no handle is in the state (a reset or restore dropped
+ * it, or an open never stored it), it comes back as a delete-only one.
+ */
+async function eraseSession(
+  state: AppState,
+  fetchFn: FetchLike,
+  session: SessionRef,
+): Promise<void> {
+  try {
+    await deleteSession(fetchFn, session.id, session.adminToken);
+  } catch (err) {
+    state.session ??= { ...session, deleteOnly: true };
+    throw err;
+  }
+}
+
+/**
  * Erase the session from the server and drop its handle. Pulled picks stay: they are
  * local and the draw runs offline from them. "stale" when a reset or a new session took
  * over the handle meanwhile; it is then left alone. No request during a draw.
- *
- * Nothing on the server expires, and the handle holds the only token. When the request
- * fails after a reset or restore dropped it, it comes back as a delete-only one.
  */
 export async function deleteRound(
   state: AppState,
@@ -155,12 +167,7 @@ export async function deleteRound(
   drawLocked: () => boolean,
 ): Promise<"deleted" | "stale" | "draw-locked"> {
   if (drawLocked()) return "draw-locked";
-  try {
-    await deleteSession(fetchFn, session.id, session.adminToken);
-  } catch (err) {
-    state.session ??= { ...session, deleteOnly: true };
-    throw err;
-  }
+  await eraseSession(state, fetchFn, session);
   if (state.session !== session) return "stale";
   state.session = null;
   return "deleted";

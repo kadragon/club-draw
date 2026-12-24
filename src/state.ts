@@ -206,6 +206,16 @@ export function saveState(state: AppState): void {
 }
 
 /**
+ * Save a handle that a failed delete left, and nothing else: the request took time, and
+ * another tab may have stored a newer roster meanwhile. A session that tab opened keeps
+ * the one slot, as its token is stored nowhere else.
+ */
+export function saveLeftHandle(session: SessionRef): void {
+  const stored = loadState();
+  if (stored.session === null) saveState({ ...stored, session });
+}
+
+/**
  * Whether a participant may be removed from the roster.
  *
  * A session winner must stay: `state.records` and the CSV export are the audit

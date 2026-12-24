@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FetchLike, SessionPayload } from "../src/session.js";
 import {
   attemptStep,
@@ -78,8 +78,6 @@ const restoreBackup = (state: AppState) =>
     prizes: [{ name: "X" }],
   });
 
-afterEach(() => vi.restoreAllMocks());
-
 describe("openRound", () => {
   it("stores the new handle and clears picks from the earlier round", async () => {
     const state = appState();
@@ -106,14 +104,6 @@ describe("openRound", () => {
     expect(await openRound(state, fetchFn, payload, idle())).toBe("roster-replaced");
     expect(state.session).toBeNull();
     expect(calls).toEqual(["POST /api/session", "DELETE /api/session/s1"]);
-  });
-
-  it("reports the replaced roster even when the orphan cannot be deleted", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const state = appState();
-    const { fetchFn } = server([opened, [500, { error: "boom" }]], () => restoreBackup(state));
-    expect(await openRound(state, fetchFn, payload, idle())).toBe("roster-replaced");
-    expect(warn).toHaveBeenCalledOnce();
   });
 
   it("keeps the pool until a running draw settles, but stores the handle at once", async () => {
@@ -314,6 +304,22 @@ describe("attemptStep", () => {
     expect(state.session).toBe(kept);
     expect(await attemptStep(state, retry)).toBeNull();
     expect(state.session).toBeNull();
+  });
+
+  it.each([
+    ["reset", resetSessionState],
+    ["restore", restoreBackup],
+  ])("keeps a delete-only handle when the orphan of a %s cannot be deleted", async (_, drop) => {
+    const state = appState();
+    const { fetchFn, calls } = server([opened, boom, [200, { deleted: true }]], () => drop(state));
+    const failure = await attemptStep(state, () => openRound(state, fetchFn, payload, idle()));
+    expect(failure).toContain("서버 오류 (500 boom)");
+    expect(failure).toContain("이름이 서버에 남아 있습니다");
+    expect(state.session).toEqual({ ...handle(), deleteOnly: true });
+
+    expect(await deleteRound(state, fetchFn, state.session!, free)).toBe("deleted");
+    expect(state.session).toBeNull();
+    expect(calls.slice(1)).toEqual(["DELETE /api/session/s1", "DELETE /api/session/s1"]);
   });
 
   it("stays silent when an open, close or pull fails after a reset", async () => {

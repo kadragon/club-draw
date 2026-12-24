@@ -10,6 +10,8 @@ import {
   resetSessionState,
   SPIN_MS_MAX,
   SPIN_MS_MIN,
+  saveLeftHandle,
+  saveState,
   setParticipantWins,
 } from "../src/state.js";
 import type { Participant, Prize } from "../src/types.js";
@@ -271,6 +273,19 @@ describe("loadState — preference mode fields", () => {
     const session = { id: "s1", adminToken: "t1", closedAt: null, deleteOnly: true as const };
     put({ session });
     expect(loadState().session).toEqual(session);
+  });
+
+  it("adds a handle left by a failed delete without undoing what another tab stored", () => {
+    const left = { id: "s1", adminToken: "t1", closedAt: null, deleteOnly: true as const };
+    const other = { ...defaultState(), participants: [p("late")], picks: { z1: ["late"] } };
+    saveState(other);
+    saveLeftHandle(left);
+    expect(loadState()).toEqual({ ...other, session: left });
+
+    const opened = { id: "s2", adminToken: "t2", closedAt: null };
+    saveState({ ...other, session: opened });
+    saveLeftHandle(left);
+    expect(loadState().session).toEqual(opened);
   });
 
   it("keeps a session with no closedAt (still open)", () => {
