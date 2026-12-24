@@ -991,12 +991,16 @@ function renderSession() {
 
 async function runSessionStep(step: () => Promise<void>) {
   if (sessionBusy) return;
+  const held = state.session;
   sessionBusy = true;
   renderSession();
   try {
     await step();
   } catch (err) {
-    els.sessionMsg.textContent = sessionErrorMessage(err);
+    // A reset or restore dropped the handle meanwhile: the error belongs to the old round.
+    if (held === null || state.session === held) {
+      els.sessionMsg.textContent = sessionErrorMessage(err);
+    }
   } finally {
     sessionBusy = false;
     renderSession();
@@ -1475,6 +1479,7 @@ els.resetSession.addEventListener("click", async () => {
   )
     return;
   resetSessionState(state);
+  els.sessionMsg.textContent = "";
   ladderRun = null;
   els.overlay.hidden = true;
   wheel.setHighlight(null); // drop any lingering reveal spotlight before rebuilding
@@ -1513,6 +1518,7 @@ async function applyRestore(token: string) {
   )
     return;
   applyBackupData(state, data);
+  els.sessionMsg.textContent = "";
   ladderRun = null;
   els.overlay.hidden = true;
   wheel.setHighlight(null);
