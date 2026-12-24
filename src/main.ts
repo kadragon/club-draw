@@ -23,6 +23,7 @@ import {
   type WinnerResult,
   wedgeAtPointer,
 } from "./draw.js";
+import { NAME_MAX } from "./entries.js";
 import {
   hasRung,
   LADDER_DENSITIES,
@@ -1304,7 +1305,7 @@ els.sessionOpen.addEventListener("click", () => {
       "no-participants": "참가자를 먼저 추가하세요.",
       "no-prizes": "상품을 먼저 추가하세요.",
       "blank-name": "이름이 빈 참가자·상품이 있습니다.",
-      "name-too-long": "100자를 넘는 이름이 있습니다.",
+      "name-too-long": `${NAME_MAX}자를 넘는 이름이 있습니다.`,
     }[built.error];
     return;
   }

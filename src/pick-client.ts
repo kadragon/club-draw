@@ -1,3 +1,4 @@
+import type { Entry } from "./entries.js";
 import { MAX_PICKS } from "./picks.js";
 import { type FetchLike, request, SessionApiError, sessionPath } from "./session.js";
 
@@ -6,11 +7,6 @@ import { type FetchLike, request, SessionApiError, sessionPath } from "./session
  * and the two API calls a participant makes. DOM-free so vitest covers it; the page
  * wiring lives in `pick.ts`.
  */
-
-export interface Entry {
-  id: string;
-  name: string;
-}
 
 export interface PickSession {
   closed: boolean;

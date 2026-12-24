@@ -98,6 +98,17 @@ describe("session creation", () => {
     expect((await call("POST", "/api/session", { ...roster, prizes: [] })).status).toBe(400);
   });
 
+  it("takes a 100-character name and rejects a longer or blank one", async () => {
+    const open = (name: string) =>
+      call("POST", "/api/session", { ...roster, participants: [{ id: "p1", name }] });
+    expect((await open("x".repeat(100))).status).toBe(201);
+    for (const name of ["x".repeat(101), "", "  "]) {
+      const res = await open(name);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "invalid-participants" });
+    }
+  });
+
   it("404s an unknown session", async () => {
     expect((await call("GET", "/api/session/nope")).status).toBe(404);
   });

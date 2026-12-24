@@ -1,3 +1,4 @@
+import { type Entry, nameError } from "./entries.js";
 import { readPicks } from "./state.js";
 import type { Participant, PicksMap, Prize, SessionRef } from "./types.js";
 
@@ -10,12 +11,9 @@ import type { Participant, PicksMap, Prize, SessionRef } from "./types.js";
  */
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-/** Mirrors the Worker's `LIMITS.nameLength`; checked here so the operator gets a reason, not a 400. */
-export const NAME_MAX = 100;
-
 export interface SessionPayload {
-  participants: { id: string; name: string }[];
-  prizes: { id: string; name: string }[];
+  participants: Entry[];
+  prizes: Entry[];
 }
 
 export type PayloadResult =
@@ -24,7 +22,8 @@ export type PayloadResult =
 
 /**
  * The roster and prizes pushed on open, keyed by the LOCAL ids so the pulled picks map
- * lands on `state` without translation. Names are validated with the Worker's rule.
+ * lands on `state` without translation. Names are checked with the Worker's rule
+ * ({@link nameError}), so the operator gets a reason, not a 400.
  */
 export function buildSessionPayload(
   participants: readonly Participant[],
@@ -32,9 +31,10 @@ export function buildSessionPayload(
 ): PayloadResult {
   if (participants.length === 0) return { ok: false, error: "no-participants" };
   if (prizes.length === 0) return { ok: false, error: "no-prizes" };
-  const entries = [...participants, ...prizes];
-  if (entries.some((e) => e.name.trim() === "")) return { ok: false, error: "blank-name" };
-  if (entries.some((e) => e.name.length > NAME_MAX)) return { ok: false, error: "name-too-long" };
+  const errors = [...participants, ...prizes].map((e) => nameError(e.name));
+  for (const error of ["blank-name", "name-too-long"] as const) {
+    if (errors.includes(error)) return { ok: false, error };
+  }
   return {
     ok: true,
     payload: {

@@ -20,7 +20,7 @@ Vanilla TS SPA. 추첨 결과를 **먼저 결정**하고 원판은 연출만. �
 ```
 types.ts        도메인 모델만. 의존 없음.
    ↑
-picks.ts        MAX_PICKS·normalizePicks. types만 — Worker도 임포트.
+picks.ts entries.ts   MAX_PICKS·normalizePicks, 이름 규칙. Worker도 임포트.
    ↑
 draw.ts  ladder.ts  csv.ts  state.ts   순수 로직 / 영속화. DOM 의존 없음(ladder → draw.randomBelow, csv → state.normalizeWins).
    ↑                ↑
@@ -35,7 +35,7 @@ wheel.ts ladder-view.ts confetti.ts sound.ts motion.ts qr.ts   ui.ts
    ↑                                              ↑
 main.ts   운영자 DOM 배선 + 오케스트레이션.      pick.ts   참가자 DOM 배선.
 
-worker/index.ts  →  src/picks.ts   (이 한 방향만. Worker는 브라우저 모듈을 임포트하지 않음)
+worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker는 브라우저 모듈을 임포트하지 않음)
 ```
 
 규칙: 화살표 거꾸로 의존 금지. `draw.ts`/`csv.ts`/`picks.ts`는 `window`/`document`/Canvas를
@@ -49,6 +49,7 @@ worker/index.ts  →  src/picks.ts   (이 한 방향만. Worker는 브라우저 
 |------|------|-------|
 | `src/types.ts` | 도메인 인터페이스(Participant·Prize·Settings·DrawMode·PicksMap·SessionRef·Wheel…) | — |
 | `src/picks.ts` | `MAX_PICKS`·`normalizePicks`(중복 제거 → 미지 id 거부 → 개수 상한) | ✅ 테스트됨 |
+| `src/entries.ts` | 세션 API가 주고받는 명단·상품 항목(`Entry`)과 이름 규칙(`NAME_MAX`·`nameError`). 운영자 화면과 Worker 공용 | ✅ 테스트됨 |
 | `src/draw.ts` | `selectWinner`(crypto 가중 추첨)·`candidatesFor`(모드별 후보·폴백)·`buildWheel`·`computeTargetRotation`·`wedgeAtPointer` | ✅ 테스트됨 |
 | `src/ladder.ts` | 사다리 코어: `canPlaceRung`·`toggleRung`·`generateRungs`(밀도 3단계)·`traceLadder`·`shuffleSlots`(잠금 시 결정)·배치(`placeAt`·`fillRandom`) | ✅ 테스트됨 |
 | `src/ladder-run.ts` | 사다리 한 판(`LadderRun`)의 생성·동기화·상태 전이: 편집(`setSlot`·`fillSlots`·`toggleRunRung`·`regenerateRungs`) → `lockRun`(추첨 1회) → `revealAt`. 잠금 후 편집·재추첨 거부는 여기서만 판정, 필드는 호출자에게 읽기 전용. 조회 `playerAt`·`prizeAt` | ✅ 테스트됨 |
