@@ -1,6 +1,6 @@
 {
   "name": "club-draw",
-  "version": "1.23.19",
+  "version": "1.23.23",
   "type": "module",
   "private": true,
   "scripts": {

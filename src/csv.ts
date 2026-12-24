@@ -84,6 +84,14 @@ export interface RosterRow {
 const FORMULA_LEAD = /^[=+\-@\t\r]/;
 
 /**
+ * A name with apostrophes of its own in front of a formula sign (`'+Kim`) looks like a
+ * guarded one. A roster that holds such a name guards it too and says so in a third
+ * header column. Without that mark, a pasted roster or an earlier export reads as before.
+ */
+const OWN_APOSTROPHE_LEAD = /^'+[=+\-@\t\r]/;
+const APOSTROPHES_GUARDED = "apostrophes-guarded";
+
+/**
  * Parse CSV text into rows of fields. RFC-4180-ish: double-quoted fields may
  * contain commas, quotes (escaped as `""`) and newlines; unquoted newlines end
  * a record. Handling quoted newlines here (vs. naive line-splitting) keeps the
@@ -155,10 +163,15 @@ function guardField(value: string): string {
   return csvField(FORMULA_LEAD.test(value) ? `'${value}` : value);
 }
 
-/** Reverse {@link guardField}: drop a leading apostrophe only when it shields a formula char. */
-function unguard(value: string): string {
-  if (value[0] === "'" && FORMULA_LEAD.test(value.slice(1))) return value.slice(1);
-  return value;
+/**
+ * Reverse the export guard: drop a leading apostrophe only when it shields a formula
+ * char, or, in a marked roster, a name that {@link OWN_APOSTROPHE_LEAD} matches.
+ */
+function unguard(value: string, apostrophesGuarded: boolean): string {
+  if (value[0] !== "'") return value;
+  const rest = value.slice(1);
+  const guarded = FORMULA_LEAD.test(rest) || (apostrophesGuarded && OWN_APOSTROPHE_LEAD.test(rest));
+  return guarded ? rest : value;
 }
 
 const HEADER_RE = /^\s*name\s*$/i;
@@ -173,13 +186,17 @@ const HEADER_RE = /^\s*name\s*$/i;
 export function parseRoster(text: string): RosterRow[] {
   const rows: RosterRow[] = [];
   let first = true;
+  let apostrophesGuarded = false;
   for (const fields of parseCsv(text)) {
     const rawName = (fields[0] ?? "").trim();
     if (rawName === "" && (fields[1] ?? "").trim() === "") continue; // blank record
     const isHeader = first && HEADER_RE.test(rawName);
     first = false;
-    if (isHeader) continue;
-    const name = unguard(rawName).trim();
+    if (isHeader) {
+      apostrophesGuarded = fields[2]?.trim() === APOSTROPHES_GUARDED;
+      continue;
+    }
+    const name = unguard(rawName, apostrophesGuarded).trim();
     if (name === "") continue;
     rows.push({ name, cumulativeWins: normalizeWins(Number((fields[1] ?? "").trim())) });
   }
@@ -221,9 +238,11 @@ export function splitDuplicateRows(
 
 /** Serialize participants to CSV with a header row (formula-guarded, roundtrip-safe). */
 export function participantsToCSV(participants: readonly Participant[]): string {
-  const lines = ["name,cumulativeWins"];
+  const marked = participants.some((p) => OWN_APOSTROPHE_LEAD.test(p.name));
+  const lines = [`name,cumulativeWins${marked ? `,${APOSTROPHES_GUARDED}` : ""}`];
   for (const p of participants) {
-    lines.push(`${guardField(p.name)},${Math.max(0, p.cumulativeWins)}`);
+    const name = OWN_APOSTROPHE_LEAD.test(p.name) ? csvField(`'${p.name}`) : guardField(p.name);
+    lines.push(`${name},${Math.max(0, p.cumulativeWins)}`);
   }
   return lines.join("\n");
 }

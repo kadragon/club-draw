@@ -11,6 +11,7 @@ import {
   openSession,
   pullSnapshot,
   type SessionPayload,
+  sessionDiscardWarning,
 } from "./session.js";
 import type { AppState } from "./state.js";
 import type { SessionRef } from "./types.js";
@@ -78,10 +79,19 @@ function sharesId(sent: readonly { id: string }[], local: readonly { id: string 
   return sent.some((e) => known.has(e.id));
 }
 
-/** Stop submissions and stamp the handle. A dropped handle is stamped harmlessly. */
-export async function closeRound(fetchFn: FetchLike, session: SessionRef): Promise<void> {
+/**
+ * Stop submissions and stamp the handle. A dropped handle is stamped harmlessly.
+ * No request during a draw.
+ */
+export async function closeRound(
+  fetchFn: FetchLike,
+  session: SessionRef,
+  drawLocked: () => boolean,
+): Promise<"closed" | "draw-locked"> {
+  if (drawLocked()) return "draw-locked";
   const { closedAt } = await closeSession(fetchFn, session.id, session.adminToken);
   session.closedAt = closedAt;
+  return "closed";
 }
 
 export type PullOutcome =
@@ -109,16 +119,34 @@ export async function pullRound(
 
 /**
  * Erase the session from the server and drop its handle. Pulled picks stay: they are
- * local and the draw runs offline from them. False when a reset or a new session took
- * over the handle meanwhile; it is then left alone.
+ * local and the draw runs offline from them. "stale" when a reset or a new session took
+ * over the handle meanwhile; it is then left alone. No request during a draw.
  */
 export async function deleteRound(
   state: AppState,
   fetchFn: FetchLike,
   session: SessionRef,
-): Promise<boolean> {
+  drawLocked: () => boolean,
+): Promise<"deleted" | "stale" | "draw-locked"> {
+  if (drawLocked()) return "draw-locked";
   await deleteSession(fetchFn, session.id, session.adminToken);
-  if (state.session !== session) return false;
+  if (state.session !== session) return "stale";
   state.session = null;
-  return true;
+  return "deleted";
+}
+
+/**
+ * Ask before an action that drops the session handle (reset, restore). `ask` gets the
+ * token warning for the current session. A session that arrives while the prompt is open
+ * was not in that warning, so the operator is asked again before its token is dropped.
+ */
+export async function confirmDiscard(
+  state: AppState,
+  ask: (warning: string) => Promise<boolean>,
+): Promise<boolean> {
+  for (;;) {
+    const shown = state.session;
+    if (!(await ask(sessionDiscardWarning(shown)))) return false;
+    if (state.session === null || state.session === shown) return true;
+  }
 }

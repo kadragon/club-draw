@@ -93,6 +93,29 @@ describe("CSV formula injection (export hardening)", () => {
     expect(parseRoster(csv)).toEqual([{ name: "=SUM(A1)", cumulativeWins: 0 }]);
   });
 
+  it("keeps an apostrophe that belongs to the name in front of a formula sign", () => {
+    const names = ["+Kim", "'+Kim", "''+Kim"];
+    const ps: Participant[] = names.map((name) => ({ id: name, name, cumulativeWins: 0 }));
+    const csv = participantsToCSV(ps);
+    expect(csv.split("\n").slice(1)).toEqual(["'+Kim,0", "''+Kim,0", "'''+Kim,0"]);
+    expect(parseRoster(csv).map((r) => r.name)).toEqual(names);
+  });
+
+  it("reads a pasted roster or an earlier export without dropping a second apostrophe", () => {
+    const rows = "'+Kim,0\n''+Kim,0";
+    const expected = ["+Kim", "''+Kim"];
+    expect(parseRoster(rows).map((r) => r.name)).toEqual(expected);
+    expect(parseRoster(`name,cumulativeWins\n${rows}`).map((r) => r.name)).toEqual(expected);
+  });
+
+  it("marks the header only when a name needs the extra guard", () => {
+    const header = (name: string) =>
+      participantsToCSV([{ id: "1", name, cumulativeWins: 0 }]).split("\n")[0];
+    expect(header("+Kim")).toBe("name,cumulativeWins");
+    expect(header("'tis Bob")).toBe("name,cumulativeWins");
+    expect(header("'+Kim")).toBe("name,cumulativeWins,apostrophes-guarded");
+  });
+
   it("guards record export fields starting with = + - @", () => {
     const csv = recordsToCSV([{ prize: "@cmd", winner: "-2+3", at: "2026-01-01" }]);
     expect(csv.split("\n")[1]).toBe("'@cmd,'-2+3,2026-01-01");

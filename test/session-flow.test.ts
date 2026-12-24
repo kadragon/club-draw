@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FetchLike, SessionPayload } from "../src/session.js";
-import { closeRound, deleteRound, openRound, pullRound } from "../src/session-flow.js";
+import {
+  closeRound,
+  confirmDiscard,
+  deleteRound,
+  openRound,
+  pullRound,
+} from "../src/session-flow.js";
 import { type AppState, applyBackupData, defaultState, resetSessionState } from "../src/state.js";
 import type { SessionRef } from "../src/types.js";
 
@@ -172,8 +178,19 @@ describe("openRound", () => {
 describe("closeRound", () => {
   it("stamps the server's closing time on the handle", async () => {
     const s = handle();
-    await closeRound(server([[200, { closedAt: CLOSED_AT }]]).fetchFn, s);
+    const { fetchFn } = server([[200, { closedAt: CLOSED_AT }]]);
+    expect(await closeRound(fetchFn, s, free)).toBe("closed");
     expect(s.closedAt).toBe(CLOSED_AT);
+  });
+
+  it("sends no request while a draw is running, and closes once it has settled", async () => {
+    const s = handle();
+    const { fetchFn, calls } = server([[200, { closedAt: CLOSED_AT }]]);
+    expect(await closeRound(fetchFn, s, () => true)).toBe("draw-locked");
+    expect(calls).toEqual([]);
+    expect(s.closedAt).toBeNull();
+    expect(await closeRound(fetchFn, s, free)).toBe("closed");
+    expect(calls).toEqual(["POST /api/session/s1/close"]);
   });
 });
 
@@ -225,9 +242,20 @@ describe("deleteRound", () => {
     const s = handle(CLOSED_AT);
     const state = { ...appState(), session: s };
     const { fetchFn, calls } = server([[200, { deleted: true }]]);
-    expect(await deleteRound(state, fetchFn, s)).toBe(true);
+    expect(await deleteRound(state, fetchFn, s, free)).toBe("deleted");
     expect(state.session).toBeNull();
     expect(state.picks).toEqual({ x: ["p1"] });
+    expect(calls).toEqual(["DELETE /api/session/s1"]);
+  });
+
+  it("sends no request while a draw is running, and deletes once it has settled", async () => {
+    const s = handle(CLOSED_AT);
+    const state = { ...appState(), session: s };
+    const { fetchFn, calls } = server([[200, { deleted: true }]]);
+    expect(await deleteRound(state, fetchFn, s, () => true)).toBe("draw-locked");
+    expect(calls).toEqual([]);
+    expect(state.session).toBe(s);
+    expect(await deleteRound(state, fetchFn, s, free)).toBe("deleted");
     expect(calls).toEqual(["DELETE /api/session/s1"]);
   });
 
@@ -238,7 +266,7 @@ describe("deleteRound", () => {
     const { fetchFn } = server([[200, { deleted: true }]], () => {
       state.session = next;
     });
-    expect(await deleteRound(state, fetchFn, s)).toBe(false);
+    expect(await deleteRound(state, fetchFn, s, free)).toBe("stale");
     expect(state.session).toBe(next);
   });
 
@@ -246,7 +274,58 @@ describe("deleteRound", () => {
     const s = handle(CLOSED_AT);
     const state = { ...appState(), session: s };
     const { fetchFn } = server([[401, { error: "unauthorized" }]]);
-    await expect(deleteRound(state, fetchFn, s)).rejects.toMatchObject({ code: "unauthorized" });
+    await expect(deleteRound(state, fetchFn, s, free)).rejects.toMatchObject({
+      code: "unauthorized",
+    });
     expect(state.session).toBe(s);
+  });
+});
+
+describe("confirmDiscard", () => {
+  /** Answers yes unless `answers` says otherwise; `meanwhile` runs while the first prompt is open. */
+  function operator(meanwhile: () => void = () => {}, answers: boolean[] = []) {
+    const warnings: string[] = [];
+    const ask = async (warning: string) => {
+      warnings.push(warning);
+      if (warnings.length === 1) meanwhile();
+      return answers[warnings.length - 1] ?? true;
+    };
+    return { ask, warnings };
+  }
+
+  it("asks once when the session stays the same", async () => {
+    const state = { ...appState(), session: handle() };
+    const { ask, warnings } = operator();
+    expect(await confirmDiscard(state, ask)).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("운영자 토큰");
+  });
+
+  it("asks again with the token warning when a session arrives meanwhile", async () => {
+    const state = appState();
+    const { ask, warnings } = operator(() => {
+      state.session = handle();
+    });
+    expect(await confirmDiscard(state, ask)).toBe(true);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toBe("");
+    expect(warnings[1]).toContain("운영자 토큰");
+  });
+
+  it("stops when the second prompt is declined", async () => {
+    const state = appState();
+    const { ask } = operator(() => {
+      state.session = handle();
+    }, [true, false]);
+    expect(await confirmDiscard(state, ask)).toBe(false);
+  });
+
+  it("does not ask again when the session was deleted meanwhile", async () => {
+    const state: AppState = { ...appState(), session: handle(CLOSED_AT) };
+    const { ask, warnings } = operator(() => {
+      state.session = null;
+    });
+    expect(await confirmDiscard(state, ask)).toBe(true);
+    expect(warnings).toHaveLength(1);
   });
 });

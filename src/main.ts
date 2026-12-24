@@ -60,13 +60,8 @@ import {
 } from "./ladder-view.js";
 import { createMotionPreference } from "./motion.js";
 import { drawQr } from "./qr.js";
-import {
-  buildSessionPayload,
-  pickUrl,
-  sessionDiscardWarning,
-  sessionErrorMessage,
-} from "./session.js";
-import { closeRound, deleteRound, openRound, pullRound } from "./session-flow.js";
+import { buildSessionPayload, pickUrl, sessionErrorMessage } from "./session.js";
+import { closeRound, confirmDiscard, deleteRound, openRound, pullRound } from "./session-flow.js";
 import { playFanfare, playTick, unlockAudio } from "./sound.js";
 import {
   type AppState,
@@ -1330,7 +1325,10 @@ els.sessionClose.addEventListener("click", () => {
   const s = state.session;
   if (!s) return;
   void runSessionStep(async () => {
-    await closeRound(fetchApi, s);
+    if ((await closeRound(fetchApi, s, spinLocked)) === "draw-locked") {
+      els.sessionMsg.textContent = "추첨 중에는 마감할 수 없습니다. 멈춘 뒤 다시 마감하세요.";
+      return;
+    }
     persist();
     // Close and pull are one operator intent; a failed pull leaves the retry button.
     await pullPicks();
@@ -1346,7 +1344,12 @@ els.sessionDelete.addEventListener("click", async () => {
     return;
   }
   void runSessionStep(async () => {
-    if (!(await deleteRound(state, fetchApi, s))) return;
+    const outcome = await deleteRound(state, fetchApi, s, spinLocked);
+    if (outcome === "stale") return;
+    if (outcome === "draw-locked") {
+      els.sessionMsg.textContent = "추첨 중에는 삭제할 수 없습니다. 멈춘 뒤 다시 삭제하세요.";
+      return;
+    }
     persist();
     renderSession();
     els.sessionMsg.textContent = "서버에서 세션을 삭제했습니다.";
@@ -1464,8 +1467,10 @@ els.resultCopy.addEventListener("click", async () => {
 els.resetSession.addEventListener("click", async () => {
   if (spinLocked()) return;
   if (
-    !(await confirmModal(
-      `세션 당첨/기록과 선호 선택·세션 연결을 초기화할까요? (참가자·상품·누적값은 유지)${sessionDiscardWarning(state.session)}`,
+    !(await confirmDiscard(state, (warning) =>
+      confirmModal(
+        `세션 당첨/기록과 선호 선택·세션 연결을 초기화할까요? (참가자·상품·누적값은 유지)${warning}`,
+      ),
     ))
   )
     return;
@@ -1502,8 +1507,8 @@ async function applyRestore(token: string) {
     return;
   }
   if (
-    !(await confirmModal(
-      `현재 데이터를 백업 내용으로 교체할까요? (세션 기록은 초기화됩니다)${sessionDiscardWarning(state.session)}`,
+    !(await confirmDiscard(state, (warning) =>
+      confirmModal(`현재 데이터를 백업 내용으로 교체할까요? (세션 기록은 초기화됩니다)${warning}`),
     ))
   )
     return;
