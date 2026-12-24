@@ -173,8 +173,15 @@ const els = {
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+/**
+ * True while a new session waits for a draw to settle before the earlier round's picks
+ * are cleared. The running draw still needs them in memory, but a reload must not pair
+ * them with the new session, so no save may include them.
+ */
+let picksExpired = false;
+
 function persist() {
-  saveState(state);
+  saveState(picksExpired ? { ...state, picks: {} } : state);
 }
 
 /** Trigger a file download in the browser without any server round-trip. */
@@ -1301,11 +1308,12 @@ els.sessionOpen.addEventListener("click", () => {
     const outcome = await openRound(state, fetchApi, built.payload, {
       settled: drawSettled,
       hold: () => {
-        // Stored without the earlier round's picks, which are cleared once the draw settles.
-        saveState({ ...state, picks: {} });
+        picksExpired = true;
+        persist();
         renderSession();
       },
     });
+    picksExpired = false;
     if (outcome !== "opened") {
       els.sessionMsg.textContent =
         outcome === "reset"
