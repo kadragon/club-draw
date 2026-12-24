@@ -56,13 +56,14 @@ export type PullOutcome =
   /** The handle was dropped or replaced meanwhile; the snapshot belongs to no one. */
   | { kind: "stale" };
 
-/** Replace the local picks with the closed session's snapshot. */
+/** Replace the local picks with the closed session's snapshot. No request during a draw. */
 export async function pullRound(
   state: AppState,
   fetchFn: FetchLike,
   session: SessionRef,
   drawLocked: () => boolean,
 ): Promise<PullOutcome> {
+  if (drawLocked()) return { kind: "draw-locked" };
   const snap = await pullSnapshot(fetchFn, session.id, session.adminToken);
   if (state.session !== session) return { kind: "stale" };
   if (drawLocked()) return { kind: "draw-locked" };

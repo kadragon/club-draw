@@ -132,6 +132,16 @@ describe("pullRound", () => {
     expect(state.picks).toEqual({});
   });
 
+  it("sends no request while a draw is running, and pulls once it has settled", async () => {
+    const s = handle(CLOSED_AT);
+    const state = { ...appState(), session: s };
+    const { fetchFn, calls } = server([snapshot]);
+    expect(await pullRound(state, fetchFn, s, () => true)).toEqual({ kind: "draw-locked" });
+    expect(calls).toEqual([]);
+    expect(await pullRound(state, fetchFn, s, free)).toMatchObject({ kind: "applied" });
+    expect(calls).toEqual(["GET /api/session/s1/snapshot"]);
+  });
+
   it("applies nothing to a draw that started meanwhile", async () => {
     const s = handle();
     const state = { ...appState(), session: s };
