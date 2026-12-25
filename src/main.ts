@@ -81,6 +81,7 @@ import {
   loadState,
   makeParticipant,
   makePrize,
+  nextLeftHandle,
   normalizeWins,
   recordWin,
   resetSessionState,
@@ -1015,10 +1016,21 @@ async function runSessionStep(step: () => Promise<void>) {
   const failure = await attemptStep(state, step);
   sessionBusy = false;
   if (failure !== null) els.sessionMsg.textContent = failure;
-  // A failed delete left a handle that is not saved yet. Any other failure leaves nothing to
-  // save, and saving anyway would overwrite what another tab stored meanwhile.
+  // A failed delete left a handle that is not saved yet.
   if (state.session?.deleteOnly && state.session !== before) saveLeftHandle(state.session);
+  offerLeftHandle();
   renderSession();
+}
+
+/**
+ * Show the next session whose names are still on the server, once the card is free. Not
+ * during a step: a delete that fails puts its own handle back into the empty slot.
+ */
+function offerLeftHandle() {
+  if (sessionBusy || state.session) return;
+  state.session = nextLeftHandle();
+  if (!state.session) return;
+  els.sessionMsg.textContent = `${els.sessionMsg.textContent} ${NAMES_LEFT_NOTICE}`.trim();
 }
 
 /**
@@ -1369,7 +1381,10 @@ els.sessionDelete.addEventListener("click", async () => {
       els.sessionMsg.textContent = "추첨 중에는 삭제할 수 없습니다. 멈춘 뒤 다시 삭제하세요.";
       return;
     }
-    persist();
+    // A delete-only handle is not part of this round, and another tab may have stored a
+    // session meanwhile that a full save would overwrite.
+    if (!s.deleteOnly) persist();
+    dropLeftHandle(s);
     renderSession();
     els.sessionMsg.textContent = "서버에서 세션을 삭제했습니다.";
   });
@@ -1483,14 +1498,19 @@ els.resultCopy.addEventListener("click", async () => {
   }
 });
 
-/** After a reset or restore: clear what still shows the old round, then save and redraw. */
-function showNewRound() {
+/** Reset or restore with `end`, clear what still shows the old round, then save and redraw. */
+function startNewRound(end: () => void) {
+  const dropped = state.session;
+  end();
+  // The operator confirmed that this token goes; its own entry must not bring it back.
+  if (dropped?.deleteOnly) dropLeftHandle(dropped);
   els.sessionMsg.textContent = "";
   ladderRun = null;
   els.overlay.hidden = true;
   wheel.setHighlight(null); // drop any lingering reveal spotlight before rebuilding
   closeResult(); // result modal may hold now-stale roster/records
   persist();
+  offerLeftHandle();
   renderAll();
 }
 
@@ -1504,8 +1524,7 @@ els.resetSession.addEventListener("click", async () => {
     ))
   )
     return;
-  resetSessionState(state);
-  showNewRound();
+  startNewRound(() => resetSessionState(state));
 });
 
 // ── Backup / Restore ─────────────────────────────────────────────────────────
@@ -1537,8 +1556,7 @@ async function applyRestore(token: string) {
     ))
   )
     return;
-  applyBackupData(state, data);
-  showNewRound();
+  startNewRound(() => applyBackupData(state, data));
   els.restoreText.value = "";
   els.status.textContent = `복원 완료 — 참가자 ${state.participants.length}명, 상품 ${state.prizes.length}개`;
 }

@@ -82,7 +82,8 @@ worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker�
 | `DELETE /api/session/:id` | 운영자 Bearer | 세션·명단·상품·선택 행 일괄 삭제 |
 
 토큰은 평문 저장하지 않는다 — D1엔 SHA-256 hex만. 운영자 토큰은 운영자 localStorage의
-`state.session.adminToken`에만 있다.
+`state.session.adminToken`에만 있다. 서버 삭제가 끝나지 않은 삭제 전용 핸들은 세션마다 별도 키
+`club-draw:left:{sessionId}`에 두어, 다른 탭이 `club-draw:v1`을 덮어써도 남는다.
 
 ## 핵심 불변식
 
