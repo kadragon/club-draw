@@ -187,8 +187,8 @@ const els = {
  */
 let picksExpired = false;
 
-function persist() {
-  saveState(picksExpired ? { ...state, picks: {} } : state);
+function persist(): boolean {
+  return saveState(picksExpired ? { ...state, picks: {} } : state);
 }
 
 /** Trigger a file download in the browser without any server round-trip. */
@@ -977,11 +977,12 @@ const fetchApi = (url: string, init?: RequestInit) => fetch(url, init);
 
 /**
  * Card is shown in preference mode, and also whenever a session handle exists so the
- * operator token never becomes unreachable just because the mode was toggled.
+ * operator token never becomes unreachable just because the mode was toggled. A waiting
+ * session of another tab counts too: the card tells how to reach it.
  */
 function renderSession() {
   const s = state.session;
-  els.sessionCard.hidden = state.settings.mode !== "preference" && !s;
+  els.sessionCard.hidden = state.settings.mode !== "preference" && !s && !hasDisplacedSession();
   els.sessionNew.hidden = !!s;
   els.sessionLive.hidden = !s;
   els.sessionOpen.disabled = sessionBusy;
@@ -1034,7 +1035,11 @@ function offerLeftHandle() {
   const notice = state.session
     ? NAMES_LEFT_NOTICE
     : hasDisplacedSession()
-      ? "다른 탭에서 연 세션이 남아 있습니다. 새로고침하면 여기에 나타납니다."
+      ? `다른 탭에서 연 세션이 남아 있습니다. ${
+          Object.keys(state.picks).length > 0
+            ? "이번 추첨을 마치고 세션 초기화를 한 뒤 새로고침하면"
+            : "새로고침하면"
+        } 여기에 나타납니다.`
       : "";
   els.sessionMsg.textContent = `${els.sessionMsg.textContent} ${notice}`.trim();
 }
@@ -1353,9 +1358,11 @@ els.sessionOpen.addEventListener("click", () => {
           : "요청 중 명단이나 상품이 교체되었습니다. 세션을 다시 개설하세요.";
       return;
     }
-    persist();
+    const saved = persist();
     renderPools();
-    els.sessionMsg.textContent = "세션을 열었습니다. 운영자 토큰을 복사해 보관하세요.";
+    els.sessionMsg.textContent = saved
+      ? "세션을 열었습니다. 운영자 토큰을 복사해 보관하세요."
+      : "세션을 열었지만 이 브라우저에 저장하지 못했습니다. 새로고침하면 토큰이 사라지니 지금 복사해 보관하세요.";
   });
 });
 els.sessionClose.addEventListener("click", () => {
@@ -1619,4 +1626,5 @@ if (import.meta.env.DEV) {
 }
 
 // ── Boot ────────────────────────────────────────────────────────────────────
+offerLeftHandle(); // a waiting session of another tab is announced
 renderAll();

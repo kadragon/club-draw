@@ -445,8 +445,32 @@ describe("two tabs — a session token stored by another tab", () => {
       if (k !== KEY) throw new Error("quota");
       setItem(k, v);
     };
-    saveState(round());
+    expect(saveState(round())).toBe(false);
     expect(loadState().session).toEqual(opened);
+  });
+
+  it("survives a save that did not see it (both answers arrive at once)", () => {
+    saveState(round({ session: opened }));
+    store.set(KEY, JSON.stringify(round({ session: own })));
+    dropHandle(own);
+    expect(loadState().session).toEqual(opened);
+  });
+
+  it("comes back with its own picks", () => {
+    saveState(round({ session: opened, picks: { z1: ["a"] } }));
+    saveState(round());
+    expect(loadState()).toEqual(round({ session: opened, picks: { z1: ["a"] } }));
+  });
+
+  it("waits while the saved round has the picks of a deleted session", () => {
+    const tabA = round({ picks: { z1: ["b"] } });
+    saveState(round({ session: opened, picks: { z1: ["a"] } }));
+    saveState(tabA);
+    expect(loadState()).toEqual(tabA);
+    expect(hasDisplacedSession()).toBe(true);
+    resetSessionState(tabA);
+    saveState(tabA);
+    expect(loadState()).toMatchObject({ session: opened, picks: { z1: ["a"] } });
   });
 });
 

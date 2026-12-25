@@ -82,9 +82,9 @@ worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker�
 | `DELETE /api/session/:id` | 운영자 Bearer | 세션·명단·상품·선택 행 일괄 삭제 |
 
 토큰은 평문 저장하지 않는다 — D1엔 SHA-256 hex만. 운영자 토큰은 운영자 localStorage의
-`state.session.adminToken`에만 있다. 탭마다 `club-draw:v1` 전체를 덮어쓰므로, `saveState`는 그 자리에
-있던 다른 탭의 세션 핸들을 먼저 세션별 키 `club-draw:left:{sessionId}`로 옮긴다. 삭제 전용 핸들도 같은
-키에 둔다. 저장된 핸들을 지우는 곳은 `dropHandle`(id가 같을 때만) 하나이며, 세션 삭제·초기화·복원은 저장
+`state.session.adminToken`에만 있다. 탭마다 `club-draw:v1` 전체를 덮어쓰므로, `saveState`는 자기 세션 핸들과 그 자리에
+있던 다른 탭의 핸들을 먼저 세션별 키 `club-draw:left:{sessionId}`에 명단·상품 id, picks와 함께 적는다.
+삭제 전용 핸들도 같은 키에 둔다. 저장된 핸들을 지우는 곳은 `dropHandle`(id가 같을 때만) 하나이며, 세션 삭제·초기화·복원은 저장
 **전에** 이것을 부른다.
 
 ## 핵심 불변식
