@@ -11,6 +11,7 @@ import {
   recordsToCSV,
   splitDuplicateRows,
 } from "./csv.js";
+import { createDialog } from "./dialog.js";
 import {
   buildWheel,
   type CandidatePool,
@@ -181,6 +182,14 @@ const els = {
   sessionDelete: $("session-delete") as HTMLButtonElement,
   sessionMsg: $("session-msg"),
 };
+
+const fairnessDialog = createDialog(els.fairnessOverlay, els.fairnessClose, els.fairnessBtn);
+const ladderResultDialog = createDialog(
+  els.ladderResultOverlay,
+  els.ladderResultClose,
+  els.ladderReveal,
+);
+const resultDialog = createDialog(els.resultOverlay, els.resultClose, els.exportCsv);
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 function persist(): boolean {
@@ -934,14 +943,7 @@ function openLadderResult(run: LadderRun) {
       return tr;
     }),
   );
-  els.ladderResultOverlay.hidden = false;
-  els.ladderResultClose.focus();
-}
-
-function closeLadderResult() {
-  if (els.ladderResultOverlay.hidden) return;
-  els.ladderResultOverlay.hidden = true;
-  els.ladderReveal.focus();
+  ladderResultDialog.open();
 }
 
 // ── Preference session (network only here; the draw stays offline) ─────────
@@ -1315,10 +1317,6 @@ els.ladderCanvas.addEventListener("focus", () =>
   showLadderCursor(els.ladderCanvas.matches(":focus-visible")),
 );
 els.ladderCanvas.addEventListener("blur", () => showLadderCursor(false));
-els.ladderResultClose.addEventListener("click", closeLadderResult);
-els.ladderResultOverlay.addEventListener("click", (e) => {
-  if (e.target === els.ladderResultOverlay) closeLadderResult(); // backdrop, not card
-});
 
 els.sessionOpen.addEventListener("click", () => {
   if (spinLocked()) return;
@@ -1437,36 +1435,20 @@ function exitStage() {
   renderAll();
 }
 
-// ── Fairness modal ────────────────────────────────────────────────────────────
-function openFairness() {
-  els.fairnessOverlay.hidden = false;
-  els.fairnessClose.focus();
-}
-function closeFairness() {
-  if (els.fairnessOverlay.hidden) return;
-  els.fairnessOverlay.hidden = true;
-  els.fairnessBtn.focus();
-}
-
 els.spinBtn.addEventListener("click", spin);
 els.winnerNext.addEventListener("click", closeOverlayAndAdvance);
 els.enterStage.addEventListener("click", enterStage);
 els.exitStage.addEventListener("click", exitStage);
-els.fairnessBtn.addEventListener("click", openFairness);
-els.fairnessClose.addEventListener("click", closeFairness);
-els.fairnessOverlay.addEventListener("click", (e) => {
-  if (e.target === els.fairnessOverlay) closeFairness(); // click on backdrop, not card
-});
+els.fairnessBtn.addEventListener("click", fairnessDialog.open);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!els.confirmOverlay.hidden) {
     els.confirmCancel.click();
     return;
   } // dismiss as cancel
-  if (!els.fairnessOverlay.hidden) closeFairness();
-  else if (!els.ladderResultOverlay.hidden) closeLadderResult();
-  else if (!els.resultOverlay.hidden) closeResult();
-  else if (!els.overlay.hidden) closeOverlayAndAdvance();
+  const dialog = [fairnessDialog, ladderResultDialog, resultDialog].find((d) => d.isOpen());
+  if (dialog) dialog.close();
+  else closeOverlayAndAdvance();
 });
 
 // ── Result modal (updated roster + session records, copyable) ───────────────
@@ -1474,11 +1456,6 @@ document.addEventListener("keydown", (e) => {
 // for DISPLAY only — state.participants.cumulativeWins is never auto-incremented
 // (operator-entered carry-over invariant). Operator copies it as the next round's
 // roster if they choose to.
-function closeResult() {
-  if (els.resultOverlay.hidden) return;
-  els.resultOverlay.hidden = true;
-  els.exportCsv.focus();
-}
 els.exportCsv.addEventListener("click", () => {
   if (state.records.length === 0) {
     els.status.textContent = "내보낼 기록이 없습니다.";
@@ -1489,12 +1466,7 @@ els.exportCsv.addEventListener("click", () => {
   );
   els.resultRecords.textContent = recordsToCSV(state.records);
   els.resultCopy.textContent = "명단 복사";
-  els.resultOverlay.hidden = false;
-  els.resultClose.focus();
-});
-els.resultClose.addEventListener("click", closeResult);
-els.resultOverlay.addEventListener("click", (e) => {
-  if (e.target === els.resultOverlay) closeResult(); // backdrop, not card
+  resultDialog.open();
 });
 els.resultCopy.addEventListener("click", async () => {
   try {
@@ -1516,7 +1488,7 @@ function startNewRound(end: () => void) {
   ladderRun = null;
   els.overlay.hidden = true;
   wheel.setHighlight(null); // drop any lingering reveal spotlight before rebuilding
-  closeResult(); // result modal may hold now-stale roster/records
+  resultDialog.close(); // it may hold now-stale roster/records
   persist();
   offerLeftHandle();
   renderAll();
