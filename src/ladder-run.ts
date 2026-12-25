@@ -52,6 +52,7 @@ export interface LadderRunState {
 }
 
 interface MutableRun extends LadderRunState {
+  picked: string | null;
   edited: boolean;
   signature: string;
 }
@@ -63,6 +64,8 @@ interface MutableRun extends LadderRunState {
  */
 export type LadderRun = Readonly<
   LadderRunState & {
+    /** The waiting player the next {@link setSlot} seats; null when none is picked. */
+    picked: string | null;
     /** Rungs hand-edited since the last generation; regenerating would lose them. */
     edited: boolean;
     /** Inputs the run was built from; an open run is rebuilt when they change. */
@@ -100,6 +103,7 @@ export function buildRun(
     prizes,
     slots: null,
     traces: null,
+    picked: null,
     edited: false,
     revealed: players.map(() => false),
     signature: signatureOf(players, prizes),
@@ -147,17 +151,29 @@ export const playerAt = (run: LadderRunState, col: number): Participant | undefi
 export const pendingCols = (run: LadderRun): number[] =>
   run.placement.map((_, c) => c).filter((c) => !run.revealed[c]);
 
-/** Put `playerId` on top slot `col`, or empty it for null. False when nothing changed. */
-export function setSlot(run: LadderRun, col: number, playerId: string | null): boolean {
+/** Pick a waiting player for the next {@link setSlot}, or drop the pick when it is theirs. */
+export function togglePick(run: LadderRun, playerId: string): boolean {
   if (isLocked(run)) return false;
-  if (playerId === null && run.placement[col] === null) return false;
   const r: MutableRun = run;
-  r.placement =
-    playerId === null ? clearAt(run.placement, col) : placeAt(run.placement, col, playerId);
+  r.picked = run.picked === playerId ? null : playerId;
   return true;
 }
 
-/** Shuffle the waiting players into the empty top slots. False once locked. */
+/**
+ * Seat the picked player on top slot `col`, which uses the pick up; with no pick, empty the
+ * slot. False when nothing changed.
+ */
+export function setSlot(run: LadderRun, col: number): boolean {
+  if (isLocked(run)) return false;
+  const { picked } = run;
+  if (picked === null && run.placement[col] === null) return false;
+  const r: MutableRun = run;
+  r.placement = picked === null ? clearAt(run.placement, col) : placeAt(run.placement, col, picked);
+  r.picked = null;
+  return true;
+}
+
+/** Shuffle the waiting players, a picked one too, into the empty top slots. False once locked. */
 export function fillSlots(run: LadderRun, rng?: RandomSource): boolean {
   if (isLocked(run)) return false;
   const r: MutableRun = run;
@@ -166,6 +182,7 @@ export function fillSlots(run: LadderRun, rng?: RandomSource): boolean {
     run.players.map((p) => p.id),
     rng,
   );
+  r.picked = null;
   return true;
 }
 
@@ -180,7 +197,7 @@ export function toggleRunRung(run: LadderRun, at: Rung): boolean {
   return true;
 }
 
-/** Fresh random rungs, placement kept. False once locked. */
+/** Fresh random rungs, placement and pick kept. False once locked. */
 export function regenerateRungs(
   run: LadderRun,
   density: LadderDensity,

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FetchLike, SessionPayload } from "../src/session.js";
 import {
   attemptStep,
@@ -8,8 +8,16 @@ import {
   openRound,
   pullRound,
 } from "../src/session-flow.js";
-import { type AppState, applyBackupData, defaultState, resetSessionState } from "../src/state.js";
+import {
+  type AppState,
+  applyBackupData,
+  defaultState,
+  resetSessionState,
+  saveState,
+} from "../src/state.js";
 import type { SessionRef } from "../src/types.js";
+
+afterEach(() => vi.unstubAllGlobals());
 
 const CLOSED_AT = "2026-01-02T03:04:05.000Z";
 const free = () => false;
@@ -120,6 +128,36 @@ describe("openRound", () => {
     draw.finish();
     expect(await result).toBe("opened");
     expect(state.picks).toEqual({});
+  });
+
+  it("saves no earlier picks with the new session while a draw still uses them", async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    const saved = () => {
+      saveState(state);
+      return [...store.values()].map((v) => JSON.parse(v));
+    };
+    const state = appState();
+    expect(saved()).toMatchObject([{ session: null, picks: { x: ["p1"] } }]);
+
+    const draw = runningDraw();
+    const result = openRound(state, server([opened]).fetchFn, payload, draw);
+    await flush();
+    state.settings.sound = false; // a setting changed during the draw saves the state too
+    expect(state.picks).toEqual({ x: ["p1"] });
+    // Both entries: the state and the session's own handle.
+    expect(saved()).toMatchObject([{ session: { id: "s1" } }, { id: "s1" }]);
+    expect(saved().map((e) => e.picks)).toEqual([{}, {}]);
+
+    draw.finish();
+    await result;
+    state.picks = { x: ["p2"] };
+    expect(saved().map((e) => e.picks)).toEqual([{ x: ["p2"] }, { x: ["p2"] }]);
+    expect(saved()[0]).not.toHaveProperty("picksExpired");
   });
 
   it("discards the answer and deletes the orphan after a reset", async () => {

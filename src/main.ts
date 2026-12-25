@@ -11,6 +11,7 @@ import {
   recordsToCSV,
   splitDuplicateRows,
 } from "./csv.js";
+import { createDialog } from "./dialog.js";
 import {
   buildWheel,
   type CandidatePool,
@@ -48,6 +49,7 @@ import {
   revealAt,
   setSlot,
   syncRun,
+  togglePick,
   toggleRunRung,
   waitingPlayers,
 } from "./ladder-run.js";
@@ -181,16 +183,17 @@ const els = {
   sessionMsg: $("session-msg"),
 };
 
-// ── Helpers ───────────────────────────────────────────────────────────────
-/**
- * True while a new session waits for a draw to settle before the earlier round's picks
- * are cleared. The running draw still needs them in memory, but a reload must not pair
- * them with the new session, so no save may include them.
- */
-let picksExpired = false;
+const fairnessDialog = createDialog(els.fairnessOverlay, els.fairnessClose, els.fairnessBtn);
+const ladderResultDialog = createDialog(
+  els.ladderResultOverlay,
+  els.ladderResultClose,
+  els.ladderReveal,
+);
+const resultDialog = createDialog(els.resultOverlay, els.resultClose, els.exportCsv);
 
+// ── Helpers ───────────────────────────────────────────────────────────────
 function persist(): boolean {
-  const saved = saveState(picksExpired ? { ...state, picks: {} } : state);
+  const saved = saveState(state);
   letGoOfDeleted();
   return saved;
 }
@@ -516,8 +519,6 @@ function renderAll() {
 // unrevealed remainder back to undrawn.
 
 let ladderRun: LadderRun | null = null;
-/** Roster chip picked for placement; the next top-slot click places this player. */
-let ladderPick: string | null = null;
 /** Rung density for generated ladders; a session-only operator choice. */
 let ladderDensity: LadderDensity = "normal";
 /** True while a reveal animation plays; one path at a time, no edits meanwhile. */
@@ -537,17 +538,6 @@ const ladderActive = (): boolean => activeMethod() === "ladder";
 /** Locked with results still hidden: roster/prize edits would orphan the draw. */
 function ladderInFlight(): boolean {
   return ladderRun !== null && isLocked(ladderRun) && !isDone(ladderRun);
-}
-
-/** Keep the run in step with the roster and the method; a rebuilt run drops the picked chip. */
-function syncLadderRun() {
-  if (!ladderActive()) {
-    if (!ladderInFlight()) ladderRun = null;
-    return;
-  }
-  const before = ladderRun;
-  ladderRun = syncRun(before, state.participants, state.prizes, ladderDensity);
-  if (ladderRun !== before || !ladderRun) ladderPick = null;
 }
 
 function renderLadderCanvas() {
@@ -603,7 +593,7 @@ function renderLadderPlacement() {
   els.ladderSlots.style.height = `${band + 4}px`;
   els.ladderSlots.classList.toggle(
     "is-armed",
-    ladderPick !== null || (run?.placement.some((_, c) => revealable(c)) ?? false),
+    !!run && (run.picked !== null || run.placement.some((_, c) => revealable(c))),
   );
   els.ladderSlots.replaceChildren(
     ...(run?.placement ?? []).map((_, c) => {
@@ -632,10 +622,9 @@ function renderLadderPlacement() {
       const k = (colors.get(p.id) ?? 0) % PALETTE.length;
       b.style.setProperty("--chip-bg", PALETTE[k]!);
       b.style.setProperty("--chip-ink", LABEL_INK[k]!);
-      b.setAttribute("aria-pressed", String(ladderPick === p.id));
+      b.setAttribute("aria-pressed", String(run?.picked === p.id));
       b.addEventListener("click", () => {
-        ladderPick = ladderPick === p.id ? null : p.id;
-        syncControls();
+        if (run && togglePick(run, p.id)) syncControls();
       });
       return b;
     }),
@@ -656,20 +645,16 @@ function onLadderSlot(col: number) {
     void revealLadderAt(col);
     return;
   }
-  if (!setSlot(run, col, ladderPick)) return;
-  ladderPick = null;
-  syncControls();
+  if (setSlot(run, col)) syncControls();
 }
 
 function fillLadder() {
-  if (!ladderRun || !fillSlots(ladderRun)) return;
-  ladderPick = null;
-  syncControls();
+  if (ladderRun && fillSlots(ladderRun)) syncControls();
 }
 
 /** Header, buttons and status for the ladder; the wheel's START gate does not apply. */
 function syncLadderControls() {
-  syncLadderRun();
+  ladderRun = syncRun(ladderRun, state.participants, state.prizes, ladderDensity);
   renderLadder();
   els.modeBadge.hidden = true;
   const run = ladderRun;
@@ -726,7 +711,6 @@ function newLadder() {
   if (!ladderActive() || ladderInFlight()) return;
   if (!ladderRun || !regenerateRungs(ladderRun, ladderDensity)) {
     ladderRun = buildRun(state.participants, state.prizes, ladderDensity);
-    ladderPick = null;
   }
   syncControls();
 }
@@ -735,9 +719,7 @@ function newLadder() {
 function lockLadder() {
   unlockAudio();
   if (els.ladderLock.getAttribute("aria-disabled") === "true") return;
-  if (!ladderRun || !lockRun(ladderRun)) return;
-  ladderPick = null;
-  syncControls();
+  if (ladderRun && lockRun(ladderRun)) syncControls();
 }
 
 /** Add or remove the rung at `at` on an unlocked run. False when the add is illegal. */
@@ -961,14 +943,7 @@ function openLadderResult(run: LadderRun) {
       return tr;
     }),
   );
-  els.ladderResultOverlay.hidden = false;
-  els.ladderResultClose.focus();
-}
-
-function closeLadderResult() {
-  if (els.ladderResultOverlay.hidden) return;
-  els.ladderResultOverlay.hidden = true;
-  els.ladderReveal.focus();
+  ladderResultDialog.open();
 }
 
 // ── Preference session (network only here; the draw stays offline) ─────────
@@ -1342,10 +1317,6 @@ els.ladderCanvas.addEventListener("focus", () =>
   showLadderCursor(els.ladderCanvas.matches(":focus-visible")),
 );
 els.ladderCanvas.addEventListener("blur", () => showLadderCursor(false));
-els.ladderResultClose.addEventListener("click", closeLadderResult);
-els.ladderResultOverlay.addEventListener("click", (e) => {
-  if (e.target === els.ladderResultOverlay) closeLadderResult(); // backdrop, not card
-});
 
 els.sessionOpen.addEventListener("click", () => {
   if (spinLocked()) return;
@@ -1367,13 +1338,11 @@ els.sessionOpen.addEventListener("click", () => {
           saveLeftHandle(session);
           return;
         }
-        picksExpired = true;
         persist();
         renderSession();
       },
       release: forgetDeleted,
     });
-    picksExpired = false;
     if (outcome !== "opened") {
       els.sessionMsg.textContent =
         outcome === "reset"
@@ -1466,36 +1435,20 @@ function exitStage() {
   renderAll();
 }
 
-// ── Fairness modal ────────────────────────────────────────────────────────────
-function openFairness() {
-  els.fairnessOverlay.hidden = false;
-  els.fairnessClose.focus();
-}
-function closeFairness() {
-  if (els.fairnessOverlay.hidden) return;
-  els.fairnessOverlay.hidden = true;
-  els.fairnessBtn.focus();
-}
-
 els.spinBtn.addEventListener("click", spin);
 els.winnerNext.addEventListener("click", closeOverlayAndAdvance);
 els.enterStage.addEventListener("click", enterStage);
 els.exitStage.addEventListener("click", exitStage);
-els.fairnessBtn.addEventListener("click", openFairness);
-els.fairnessClose.addEventListener("click", closeFairness);
-els.fairnessOverlay.addEventListener("click", (e) => {
-  if (e.target === els.fairnessOverlay) closeFairness(); // click on backdrop, not card
-});
+els.fairnessBtn.addEventListener("click", fairnessDialog.open);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!els.confirmOverlay.hidden) {
     els.confirmCancel.click();
     return;
   } // dismiss as cancel
-  if (!els.fairnessOverlay.hidden) closeFairness();
-  else if (!els.ladderResultOverlay.hidden) closeLadderResult();
-  else if (!els.resultOverlay.hidden) closeResult();
-  else if (!els.overlay.hidden) closeOverlayAndAdvance();
+  const dialog = [fairnessDialog, ladderResultDialog, resultDialog].find((d) => d.isOpen());
+  if (dialog) dialog.close();
+  else closeOverlayAndAdvance();
 });
 
 // ── Result modal (updated roster + session records, copyable) ───────────────
@@ -1503,11 +1456,6 @@ document.addEventListener("keydown", (e) => {
 // for DISPLAY only — state.participants.cumulativeWins is never auto-incremented
 // (operator-entered carry-over invariant). Operator copies it as the next round's
 // roster if they choose to.
-function closeResult() {
-  if (els.resultOverlay.hidden) return;
-  els.resultOverlay.hidden = true;
-  els.exportCsv.focus();
-}
 els.exportCsv.addEventListener("click", () => {
   if (state.records.length === 0) {
     els.status.textContent = "내보낼 기록이 없습니다.";
@@ -1518,12 +1466,7 @@ els.exportCsv.addEventListener("click", () => {
   );
   els.resultRecords.textContent = recordsToCSV(state.records);
   els.resultCopy.textContent = "명단 복사";
-  els.resultOverlay.hidden = false;
-  els.resultClose.focus();
-});
-els.resultClose.addEventListener("click", closeResult);
-els.resultOverlay.addEventListener("click", (e) => {
-  if (e.target === els.resultOverlay) closeResult(); // backdrop, not card
+  resultDialog.open();
 });
 els.resultCopy.addEventListener("click", async () => {
   try {
@@ -1545,7 +1488,7 @@ function startNewRound(end: () => void) {
   ladderRun = null;
   els.overlay.hidden = true;
   wheel.setHighlight(null); // drop any lingering reveal spotlight before rebuilding
-  closeResult(); // result modal may hold now-stale roster/records
+  resultDialog.close(); // it may hold now-stale roster/records
   persist();
   offerLeftHandle();
   renderAll();

@@ -31,7 +31,7 @@ draw.ts  ladder.ts  csv.ts  state.ts   순수 로직 / 영속화. DOM 의존 없
    │            session-flow.ts  요청 뒤 AppState 반영. session·state만 사용.
    │            pick-client.ts  참가자 API 클라이언트·claim 저장 형식. session.request 재사용.
    │                ↑
-wheel.ts ladder-view.ts confetti.ts sound.ts motion.ts qr.ts   ui.ts
+wheel.ts ladder-view.ts confetti.ts sound.ts motion.ts qr.ts   ui.ts dialog.ts
    ↑                                              ↑
 main.ts   운영자 DOM 배선 + 오케스트레이션.      pick.ts   참가자 DOM 배선.
 
@@ -52,7 +52,7 @@ worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker�
 | `src/entries.ts` | 세션 API가 주고받는 명단·상품 항목(`Entry`)과 이름 규칙(`NAME_MAX`·`nameError`). 운영자 화면과 Worker 공용 | ✅ 테스트됨 |
 | `src/draw.ts` | `selectWinner`(crypto 가중 추첨)·`candidatesFor`(모드별 후보·폴백)·`buildWheel`·`computeTargetRotation`·`wedgeAtPointer` | ✅ 테스트됨 |
 | `src/ladder.ts` | 사다리 코어: `canPlaceRung`·`toggleRung`·`generateRungs`(밀도 3단계)·`traceLadder`·`shuffleSlots`(잠금 시 결정)·배치(`placeAt`·`fillRandom`) | ✅ 테스트됨 |
-| `src/ladder-run.ts` | 사다리 한 판(`LadderRun`)의 생성·동기화·상태 전이: 편집(`setSlot`·`fillSlots`·`toggleRunRung`·`regenerateRungs`) → `lockRun`(추첨 1회) → `revealAt`. 잠금 후 편집·재추첨 거부는 여기서만 판정, 필드는 호출자에게 읽기 전용. 조회 `playerAt`·`prizeAt` | ✅ 테스트됨 |
+| `src/ladder-run.ts` | 사다리 한 판(`LadderRun`)의 생성·동기화·상태 전이: 편집(`togglePick`·`setSlot`·`fillSlots`·`toggleRunRung`·`regenerateRungs`) → `lockRun`(추첨 1회) → `revealAt`. 잠금 후 편집·재추첨 거부는 여기서만 판정, 필드는 호출자에게 읽기 전용. 조회 `playerAt`·`prizeAt` | ✅ 테스트됨 |
 | `src/csv.ts` | `parseRoster`·`recordsToCSV` | ✅ 테스트됨 |
 | `src/state.ts` | localStorage 로드/저장(`club-draw:v1`), 부분/손상 페이로드 허용, `picks`·`session` 필드, 리셋·백업 복원, 누적 당첨 정규화 `normalizeWins`(모든 입력 경로 공용) | ✅ |
 | `src/session.ts` | 운영자 API 클라이언트(`openSession`·`closeSession`·`pullSnapshot`·`deleteSession`), 페이로드 빌드·에러 메시지 | ✅ 테스트됨 |
@@ -61,6 +61,7 @@ worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker�
 | `src/wheel.ts` | Canvas 렌더. 3시 기준 → `canvasAngle = φ − π/2` | 브라우저 |
 | `src/ladder-view.ts` | 사다리 Canvas 렌더(계산된 path만 그림), `rungAt` hit-test, `moveRungCursor` 키보드 가로줄 커서, `polylinePrefix` 경로 애니메이션, `createLadderScene` 뷰 모델(라벨·색·가림막·공개 경로 base + 이동 중 경로·커서 오버레이; base는 `LadderRunState` 필드·명부 참조가 바뀔 때만 재생성, 배열 readonly) | 브라우저(기하·뷰 모델 테스트됨) |
 | `src/ui.ts` | 참가자·상품·기록 목록 DOM 생성(상태·정책 없음, `types.ts`만 의존) | 브라우저 |
+| `src/dialog.ts` | 보여 주고 닫기만 하는 오버레이(공정성·사다리 결과·결과)의 열기·닫기·배경 클릭·포커스 복귀. 당첨 모달과 확인 창은 `main.ts` | 브라우저(요소를 흉내 내 테스트됨) |
 | `src/qr.ts` | 참가자 링크 QR을 Canvas에 그림(번들 의존 `uqr`, 외부 CDN 없음) | 브라우저 |
 | `src/motion.ts` | `prefers-reduced-motion` JS 게이트(컨페티·idle drift) | 브라우저 |
 | `src/main.ts` | 운영자 DOM·이벤트·스핀 시퀀스·세션 카드 오케스트레이션 | 브라우저 |

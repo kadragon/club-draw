@@ -16,6 +16,11 @@ export interface AppState {
   records: DrawRecord[];
   /** Preference snapshot pulled from the session; empty in `"all"` mode. */
   picks: PicksMap;
+  /**
+   * True while `picks` are still those of an earlier session than `session`, kept only for a
+   * draw that is running. A reload must not pair the two, so {@link saveState} leaves them out.
+   */
+  picksExpired?: boolean;
   /** Open/closed preference session, or null when none was opened. */
   session: SessionRef | null;
 }
@@ -223,7 +228,9 @@ export function saveState(state: AppState): boolean {
     const stored = readState();
     // One try for all writes: when a handle has no room, the entry must not be overwritten.
     if (stored.session && stored.session.id !== state.session?.id) writeRound(stored);
-    const current = { ...state, session: liveSession(state.session) };
+    const { picksExpired, ...kept } = state;
+    const current: AppState = { ...kept, session: liveSession(state.session) };
+    if (picksExpired) current.picks = {};
     writeRound(current);
     localStorage.setItem(KEY, JSON.stringify(current));
     return true;
