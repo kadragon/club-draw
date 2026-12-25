@@ -77,6 +77,7 @@ import {
   canDeleteParticipant,
   clampSpinMs,
   DEFAULT_SETTINGS,
+  dropLeftHandle,
   loadState,
   makeParticipant,
   makePrize,
@@ -999,8 +1000,11 @@ function renderSession() {
   els.sessionClose.disabled = sessionBusy || !open;
   els.sessionPull.disabled = sessionBusy || s.closedAt === null || !!s.deleteOnly;
   els.sessionDelete.disabled = sessionBusy;
-  // After a reload the failure text is gone, but the names are still there.
-  if (s.deleteOnly && !els.sessionMsg.textContent) els.sessionMsg.textContent = NAMES_LEFT_NOTICE;
+  // After a reload the failure text is gone, but the names are still there. While a step runs,
+  // its delete has not failed yet.
+  if (s.deleteOnly && !sessionBusy && !els.sessionMsg.textContent) {
+    els.sessionMsg.textContent = NAMES_LEFT_NOTICE;
+  }
 }
 
 async function runSessionStep(step: () => Promise<void>) {
@@ -1312,11 +1316,16 @@ els.sessionOpen.addEventListener("click", () => {
   void runSessionStep(async () => {
     const outcome = await openRound(state, fetchApi, built.payload, {
       settled: drawSettled,
-      hold: () => {
+      hold: (session) => {
+        if (session.deleteOnly) {
+          saveLeftHandle(session);
+          return;
+        }
         picksExpired = true;
         persist();
         renderSession();
       },
+      release: dropLeftHandle,
     });
     picksExpired = false;
     if (outcome !== "opened") {

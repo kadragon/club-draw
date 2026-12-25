@@ -14,8 +14,8 @@ import type { SessionRef } from "../src/types.js";
 const CLOSED_AT = "2026-01-02T03:04:05.000Z";
 const free = () => false;
 
-/** No draw running. `hold` is a spy, so a test can see when the handle was stored. */
-const idle = () => ({ settled: () => Promise.resolve(), hold: vi.fn() });
+/** No draw running. `hold` and `release` are spies on what the caller stores and drops. */
+const idle = () => ({ settled: () => Promise.resolve(), hold: vi.fn(), release: vi.fn() });
 
 /** A draw that runs until `finish()`. */
 function runningDraw() {
@@ -23,7 +23,7 @@ function runningDraw() {
   const done = new Promise<void>((resolve) => {
     finish = resolve;
   });
-  return { settled: () => done, hold: vi.fn(), finish };
+  return { settled: () => done, hold: vi.fn(), release: vi.fn(), finish };
 }
 
 /** Let every already-resolved await run. */
@@ -54,6 +54,8 @@ const handle = (closedAt: string | null = null): SessionRef => ({
   adminToken: "tok",
   closedAt,
 });
+
+const orphan: SessionRef = { ...handle(), deleteOnly: true };
 
 /**
  * Answers one JSON body per request, in order, logging `METHOD url`. `meanwhile` runs
@@ -128,11 +130,12 @@ describe("openRound", () => {
     );
     expect(await openRound(state, fetchFn, payload, draw)).toBe("reset");
     expect(state.session).toBeNull();
-    expect(draw.hold).not.toHaveBeenCalled();
+    expect(draw.hold.mock.calls).toEqual([[orphan]]);
+    expect(draw.release.mock.calls).toEqual([[orphan]]);
     expect(calls).toEqual(["POST /api/session", "DELETE /api/session/s1"]);
   });
 
-  it("does not delete the orphan while a draw is running", async () => {
+  it("holds the orphan as delete-only during a draw and deletes it afterwards", async () => {
     const state = appState();
     const draw = runningDraw();
     const { fetchFn, calls } = server([opened, [200, { deleted: true }]], () =>
@@ -141,8 +144,13 @@ describe("openRound", () => {
     const result = openRound(state, fetchFn, payload, draw);
     await flush();
     expect(calls).toEqual(["POST /api/session"]);
+    expect(state.session).toEqual(orphan);
+    expect(draw.hold.mock.calls).toEqual([[orphan]]);
+    expect(draw.release).not.toHaveBeenCalled();
     draw.finish();
     expect(await result).toBe("reset");
+    expect(state.session).toBeNull();
+    expect(draw.release.mock.calls).toEqual([[orphan]]);
     expect(calls).toEqual(["POST /api/session", "DELETE /api/session/s1"]);
   });
 
@@ -312,10 +320,12 @@ describe("attemptStep", () => {
   ])("keeps a delete-only handle when the orphan of a %s cannot be deleted", async (_, drop) => {
     const state = appState();
     const { fetchFn, calls } = server([opened, boom, [200, { deleted: true }]], () => drop(state));
-    const failure = await attemptStep(state, () => openRound(state, fetchFn, payload, idle()));
+    const hooks = idle();
+    const failure = await attemptStep(state, () => openRound(state, fetchFn, payload, hooks));
     expect(failure).toContain("서버 오류 (500 boom)");
     expect(failure).toContain("이름이 서버에 남아 있습니다");
-    expect(state.session).toEqual({ ...handle(), deleteOnly: true });
+    expect(state.session).toEqual(orphan);
+    expect(hooks.release).not.toHaveBeenCalled();
 
     expect(await deleteRound(state, fetchFn, state.session!, free)).toBe("deleted");
     expect(state.session).toBeNull();

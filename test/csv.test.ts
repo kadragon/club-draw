@@ -65,6 +65,21 @@ describe("parseRoster", () => {
     ]);
   });
 
+  it("keeps a double quote inside a name and does not join the next line", () => {
+    expect(parseRoster('Kim "Ace" Lee\nKim 5" Lee\nPark,2')).toEqual([
+      { name: 'Kim "Ace" Lee', cumulativeWins: 0 },
+      { name: 'Kim 5" Lee', cumulativeWins: 0 },
+      { name: "Park", cumulativeWins: 2 },
+    ]);
+  });
+
+  it("reads a quoted field after leading spaces", () => {
+    expect(parseRoster('Bob, "3"\n "Lee, Jr.",1')).toEqual([
+      { name: "Bob", cumulativeWins: 3 },
+      { name: "Lee, Jr.", cumulativeWins: 1 },
+    ]);
+  });
+
   it("handles CRLF line endings", () => {
     expect(parseRoster("Alice,1\r\nBob,2")).toEqual([
       { name: "Alice", cumulativeWins: 1 },
@@ -78,6 +93,7 @@ describe("CSV roundtrip", () => {
     { id: "1", name: "Alice", cumulativeWins: 0 },
     { id: "2", name: "Bob, Jr.", cumulativeWins: 3 }, // comma forces quoting
     { id: "3", name: 'Eve "the win"', cumulativeWins: 1 }, // quote escaping
+    { id: "4", name: '"Ace" Kim 5"', cumulativeWins: 0 }, // quotes at both ends
   ];
 
   it("participantsToCSV -> parseRoster preserves name and cumulative", () => {
