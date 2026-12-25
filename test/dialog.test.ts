@@ -1,22 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { createDialog } from "../src/dialog.js";
+import { createDialog, trapTab } from "../src/dialog.js";
 
 /** Runs in the `node` environment: just the element parts the module uses. */
-function page(withCopy = false) {
-  let keydown: ((e: KeyboardEvent) => void) | undefined;
+function page() {
   let focused = "";
   const element = (name: string) => {
     const listeners: ((e: { target: unknown }) => void)[] = [];
     const el = {
-      querySelectorAll: (): HTMLElement[] => (withCopy ? [closeBtn.el, copy.el] : [closeBtn.el]),
       hidden: true,
       focus: () => {
         focused = name;
       },
-      addEventListener: (type: string, l: (e: { target: unknown }) => void) => {
-        if (type === "keydown") keydown = l;
-        else listeners.push(l);
-      },
+      addEventListener: (_: string, l: (e: { target: unknown }) => void) => void listeners.push(l),
     };
     /** A click on `target`, as it reaches this element. */
     const click = (target: unknown = el) => {
@@ -26,37 +21,12 @@ function page(withCopy = false) {
   };
   const overlay = element("overlay");
   const closeBtn = element("close");
-  const copy = element("copy");
   const opener = element("opener");
   const dialog = createDialog(overlay.el, closeBtn.el, opener.el);
-  const tab = (shiftKey: boolean) => {
-    let prevented = false;
-    const target = focused === "copy" ? copy.el : closeBtn.el;
-    keydown?.({
-      key: "Tab",
-      shiftKey,
-      target,
-      preventDefault: () => {
-        prevented = true;
-      },
-    } as unknown as KeyboardEvent);
-    expect(prevented).toBe(true);
-  };
-  return { tab, dialog, overlay, closeBtn, focused: () => focused };
+  return { dialog, overlay, closeBtn, focused: () => focused };
 }
 
 describe("createDialog", () => {
-  it.each([false, true])("cycles Tab in both directions (copy button=%s)", (withCopy) => {
-    const { dialog, tab, focused } = page(withCopy);
-    dialog.open();
-    for (const shift of [true, false]) {
-      tab(shift);
-      expect(focused()).toBe(withCopy ? "copy" : "close");
-      tab(shift);
-      expect(focused()).toBe("close");
-    }
-  });
-
   it("opens with focus on the close button", () => {
     const { dialog, overlay, focused } = page();
     expect(dialog.isOpen()).toBe(false);
@@ -88,5 +58,49 @@ describe("createDialog", () => {
     const { dialog, focused } = page();
     dialog.close();
     expect(focused()).toBe("");
+  });
+});
+
+describe("trapTab", () => {
+  function tab(target: "first" | "last" | "body" | "scroll", shiftKey = false, single = false) {
+    let focused = "";
+    const first = {
+      focus: () => {
+        focused = "first";
+      },
+    };
+    const last = {
+      focus: () => {
+        focused = "last";
+      },
+    };
+    const overlay = {
+      contains: (node: unknown) => node !== "body",
+      querySelectorAll: () => (single ? [first] : [first, last]),
+    };
+    const event = {
+      target: target === "first" ? first : target === "last" ? last : target,
+      shiftKey,
+      preventDefault: () => {
+        focused = "prevented";
+      },
+    };
+    trapTab(event as unknown as KeyboardEvent, overlay as unknown as HTMLElement);
+    return focused;
+  }
+  it("wraps in both directions, including a single button", () => {
+    expect(tab("first", true)).toBe("last");
+    expect(tab("last")).toBe("first");
+    expect(tab("first", false, true)).toBe("first");
+    expect(tab("first", true, true)).toBe("first");
+  });
+  it("recovers focus lost after clicking text", () => {
+    expect(tab("body")).toBe("first");
+    expect(tab("body", true)).toBe("last");
+  });
+  it("keeps native navigation through scrollable results", () => {
+    expect(tab("first")).toBe("");
+    expect(tab("last", true)).toBe("");
+    expect(tab("scroll")).toBe("");
   });
 });

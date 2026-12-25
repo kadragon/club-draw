@@ -11,7 +11,7 @@ import {
   recordsToCSV,
   splitDuplicateRows,
 } from "./csv.js";
-import { createDialog, trapButtonFocus } from "./dialog.js";
+import { createDialog, trapTab } from "./dialog.js";
 import {
   buildWheel,
   type CandidatePool,
@@ -184,7 +184,6 @@ const els = {
   sessionMsg: $("session-msg"),
 };
 
-trapButtonFocus(els.overlay);
 const fairnessDialog = createDialog(els.fairnessOverlay, els.fairnessClose, els.fairnessBtn);
 const ladderResultDialog = createDialog(
   els.ladderResultOverlay,
@@ -945,6 +944,8 @@ function openLadderResult(run: LadderRun) {
       return tr;
     }),
   );
+  fairnessDialog.close();
+  resultDialog.close();
   ladderResultDialog.open();
 }
 
@@ -1164,6 +1165,8 @@ function onWin(winnerId: string, prizeId: string) {
 
   els.winnerName.textContent = winner.name;
   els.winnerPrize.textContent = prize.name;
+  fairnessDialog.close();
+  resultDialog.close();
   els.overlay.hidden = false;
   els.winnerNext.focus(); // move focus into the modal for keyboard users
 
@@ -1437,6 +1440,15 @@ els.enterStage.addEventListener("click", enterStage);
 els.exitStage.addEventListener("click", exitStage);
 els.fairnessBtn.addEventListener("click", fairnessDialog.open);
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Tab" && els.confirmOverlay.hidden) {
+    const visible = [
+      els.fairnessOverlay,
+      els.ladderResultOverlay,
+      els.resultOverlay,
+      els.overlay,
+    ].find((overlay) => !overlay.hidden);
+    if (visible) trapTab(e, visible);
+  }
   if (e.key !== "Escape") return;
   if (!els.confirmOverlay.hidden) {
     els.confirmCancel.click();
