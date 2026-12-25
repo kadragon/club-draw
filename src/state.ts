@@ -21,6 +21,8 @@ export interface AppState {
 }
 
 const KEY = "club-draw:v1";
+/** One entry per delete-only session handle, see {@link saveLeftHandle}. */
+const LEFT_PREFIX = "club-draw:left:";
 
 /**
  * Spin duration bounds (ms) — the single source for the clamp in {@link loadState},
@@ -141,6 +143,13 @@ function isObj(v: unknown): v is Record<string, unknown> {
  * the live roster via `effectiveBaseSlots`, never persisted.
  */
 export function loadState(): AppState {
+  const state = readState();
+  // One session is shown at a time; a left handle waits until the slot is free.
+  state.session ??= nextLeftHandle();
+  return state;
+}
+
+function readState(): AppState {
   const base = defaultState();
   try {
     const raw = localStorage.getItem(KEY);
@@ -206,19 +215,46 @@ export function saveState(state: AppState): void {
 }
 
 /**
- * Save a handle that is kept only to delete its session, and nothing else: the request
- * took time, and another tab may have stored a newer roster meanwhile. A session that tab
- * opened keeps the one slot, as its token is stored nowhere else.
+ * Save a handle that is kept only to delete its session. It gets a key of its own: every
+ * tab overwrites the whole {@link KEY} entry, and the one session slot there may hold a
+ * session that another tab opened.
  */
 export function saveLeftHandle(session: SessionRef): void {
-  const stored = loadState();
-  if (stored.session === null) saveState({ ...stored, session });
+  try {
+    localStorage.setItem(LEFT_PREFIX + session.id, JSON.stringify(session));
+  } catch {
+    // storage full / unavailable — the handle stays in memory, see saveState.
+  }
 }
 
-/** Undo {@link saveLeftHandle} once the server deleted that session. */
+/**
+ * Forget a delete-only handle: the server deleted its session, or the operator dropped it.
+ * The roster entry is written only when it holds this handle too, as it does after a save
+ * while the handle was shown.
+ */
 export function dropLeftHandle(session: SessionRef): void {
-  const stored = loadState();
+  try {
+    localStorage.removeItem(LEFT_PREFIX + session.id);
+  } catch {
+    // storage unavailable — nothing was stored either.
+  }
+  const stored = readState();
   if (stored.session?.id === session.id) saveState({ ...stored, session: null });
+}
+
+/** A stored delete-only handle, or null when no names are left on the server. */
+export function nextLeftHandle(): SessionRef | null {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(LEFT_PREFIX)) continue;
+      const session = readSession(JSON.parse(localStorage.getItem(key) ?? "null"));
+      if (session) return { ...session, deleteOnly: true };
+    }
+  } catch {
+    // storage unavailable — no handle to offer.
+  }
+  return null;
 }
 
 /**

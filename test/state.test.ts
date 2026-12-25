@@ -6,6 +6,7 @@ import {
   defaultState,
   dropLeftHandle,
   loadState,
+  nextLeftHandle,
   normalizeWins,
   recordWin,
   resetSessionState,
@@ -68,6 +69,10 @@ beforeEach(() => {
       setItem: (k: string, v: string) => void store.set(k, v),
       removeItem: (k: string) => void store.delete(k),
       clear: () => store.clear(),
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() {
+        return store.size;
+      },
     },
   });
 });
@@ -282,11 +287,37 @@ describe("loadState — preference mode fields", () => {
     saveState(other);
     saveLeftHandle(left);
     expect(loadState()).toEqual({ ...other, session: left });
+  });
 
+  it("keeps a left handle across a reload when another tab stored a session", () => {
+    const left = { id: "s1", adminToken: "t1", closedAt: null, deleteOnly: true as const };
     const opened = { id: "s2", adminToken: "t2", closedAt: null };
-    saveState({ ...other, session: opened });
+    const other = { ...defaultState(), participants: [p("late")], session: opened };
+    saveState(other);
     saveLeftHandle(left);
-    expect(loadState().session).toEqual(opened);
+    expect(loadState()).toEqual(other);
+
+    // That tab goes on saving, then deletes its own session: the left one is offered next.
+    saveState({ ...other, session: null });
+    expect(loadState().session).toEqual(left);
+    dropLeftHandle(left);
+    expect(loadState().session).toBeNull();
+  });
+
+  it("keeps every left handle, also with no stored roster", () => {
+    const left = (id: string) => ({
+      id,
+      adminToken: `t-${id}`,
+      closedAt: null,
+      deleteOnly: true as const,
+    });
+    saveLeftHandle(left("s1"));
+    saveLeftHandle(left("s2"));
+    expect(loadState().session).toEqual(left("s1"));
+    dropLeftHandle(left("s1"));
+    expect(loadState().session).toEqual(left("s2"));
+    dropLeftHandle(left("s2"));
+    expect(nextLeftHandle()).toBeNull();
   });
 
   it("drops a left handle once it is deleted, and only that one", () => {
