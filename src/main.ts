@@ -983,7 +983,7 @@ const fetchApi = (url: string, init?: RequestInit) => fetch(url, init);
 function renderSession() {
   const s = state.session;
   els.sessionCard.hidden = state.settings.mode !== "preference" && !s && !hasDisplacedSession();
-  els.sessionNew.hidden = !!s;
+  els.sessionNew.hidden = !!s || state.settings.mode !== "preference";
   els.sessionLive.hidden = !s;
   els.sessionOpen.disabled = sessionBusy;
   if (!s) {
@@ -1067,9 +1067,13 @@ async function pullPicks() {
     els.sessionMsg.textContent = "추첨 중에는 반영할 수 없습니다. 멈춘 뒤 다시 가져오세요.";
     return;
   }
-  persist();
+  const saved = persist();
   renderPools();
-  els.sessionMsg.textContent = `${pulled.pickers}명의 선택을 반영했습니다. 이제 네트워크 없이 추첨할 수 있습니다.`;
+  els.sessionMsg.textContent = `${pulled.pickers}명의 선택을 반영했습니다. ${
+    saved
+      ? "이제 네트워크 없이 추첨할 수 있습니다."
+      : "이 브라우저에 저장하지 못했으니 새로고침하지 말고 추첨하세요. 새로고침했다면 선택 결과를 다시 가져오세요."
+  }`;
 }
 
 // ── Draw flow ───────────────────────────────────────────────────────────────
