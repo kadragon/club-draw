@@ -95,8 +95,10 @@ const APOSTROPHES_GUARDED = "apostrophes-guarded";
 /**
  * Parse CSV text into rows of fields. RFC-4180-ish: double-quoted fields may
  * contain commas, quotes (escaped as `""`) and newlines; unquoted newlines end
- * a record. Handling quoted newlines here (vs. naive line-splitting) keeps the
- * export → import roundtrip lossless for any field content.
+ * a record. A quote opens such a field only at its start (spaces before it are
+ * allowed); a later one, as in `Kim "Ace" Lee`, is a part of the text. Handling
+ * quoted newlines here (vs. naive line-splitting) keeps the export → import
+ * roundtrip lossless for any field content.
  */
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -121,7 +123,7 @@ function parseCsv(text: string): string[][] {
       i++;
       continue;
     }
-    if (c === '"') {
+    if (c === '"' && field.trim() === "") {
       inQuotes = true;
       i++;
     } else if (c === ",") {
