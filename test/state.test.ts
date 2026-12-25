@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  type AppState,
   applyBackupData,
   canDeleteParticipant,
   DEFAULT_SETTINGS,
   defaultState,
-  dropLeftHandle,
+  dropHandle,
+  hasDisplacedSession,
   loadState,
   nextLeftHandle,
   normalizeWins,
@@ -298,9 +300,10 @@ describe("loadState — preference mode fields", () => {
     expect(loadState()).toEqual(other);
 
     // That tab goes on saving, then deletes its own session: the left one is offered next.
+    dropHandle(opened);
     saveState({ ...other, session: null });
     expect(loadState().session).toEqual(left);
-    dropLeftHandle(left);
+    dropHandle(left);
     expect(loadState().session).toBeNull();
   });
 
@@ -314,9 +317,9 @@ describe("loadState — preference mode fields", () => {
     saveLeftHandle(left("s1"));
     saveLeftHandle(left("s2"));
     expect(loadState().session).toEqual(left("s1"));
-    dropLeftHandle(left("s1"));
+    dropHandle(left("s1"));
     expect(loadState().session).toEqual(left("s2"));
-    dropLeftHandle(left("s2"));
+    dropHandle(left("s2"));
     expect(nextLeftHandle()).toBeNull();
   });
 
@@ -324,12 +327,12 @@ describe("loadState — preference mode fields", () => {
     const left = { id: "s1", adminToken: "t1", closedAt: null, deleteOnly: true as const };
     const stored = { ...defaultState(), participants: [p("late")], session: left };
     saveState(stored);
-    dropLeftHandle(left);
+    dropHandle(left);
     expect(loadState()).toEqual({ ...stored, session: null });
 
     const opened = { id: "s2", adminToken: "t2", closedAt: null };
     saveState({ ...stored, session: opened });
-    dropLeftHandle(left);
+    dropHandle(left);
     expect(loadState().session).toEqual(opened);
   });
 
@@ -343,6 +346,107 @@ describe("loadState — preference mode fields", () => {
     expect(s.settings.mode).toBe("all");
     expect(s.picks).toEqual({});
     expect(s.session).toBeNull();
+  });
+});
+
+// Tab A was loaded before tab B opened its session; each tab saves the whole state it holds.
+describe("two tabs — a session token stored by another tab", () => {
+  const opened = { id: "s2", adminToken: "t2", closedAt: null };
+  const own = { id: "s1", adminToken: "t1", closedAt: null };
+  const round = (over: Partial<AppState> = {}): AppState => ({
+    ...defaultState(),
+    participants: [p("a")],
+    prizes: [{ id: "z1", name: "gift", drawn: false, winnerId: undefined }],
+    ...over,
+  });
+  const tokens = () => [...store.values()].join("\n");
+
+  it("survives an ordinary edit, and stays usable after a reload", () => {
+    const tabA = round();
+    saveState(round({ session: opened }));
+    tabA.participants.push(p("late"));
+    saveState(tabA);
+    expect(loadState()).toEqual({ ...tabA, session: opened });
+    expect(hasDisplacedSession()).toBe(true);
+    expect(nextLeftHandle()).toBeNull(); // not a leftover: tab B may still run it
+  });
+
+  it("survives a save of this tab's own session (open, close, pull)", () => {
+    saveState(round({ session: opened }));
+    saveState(round({ session: own }));
+    expect(loadState().session).toEqual(own);
+    dropHandle(own);
+    expect(loadState().session).toEqual(opened);
+  });
+
+  it("keeps the last stored version when two sessions displace each other", () => {
+    const closed = { ...opened, closedAt: "2026-09-16T00:00:00.000Z" };
+    saveState(round({ session: opened }));
+    saveState(round({ session: own }));
+    saveState(round({ session: closed }));
+    saveState(round());
+    dropHandle(own);
+    expect(loadState().session).toEqual(closed);
+  });
+
+  it("survives a reset, which drops only the session it was confirmed for", () => {
+    const tabA = round({ session: own });
+    saveState(tabA);
+    saveState(round({ session: opened }));
+    dropHandle(own);
+    resetSessionState(tabA);
+    saveState(tabA);
+    expect(tokens()).not.toContain("t1");
+    expect(loadState().session).toEqual(opened);
+  });
+
+  it("survives a restore, but can then only be deleted: its picks match no one", () => {
+    const tabA = round();
+    saveState(round({ session: opened }));
+    applyBackupData(tabA, {
+      participants: [{ name: "B", cumulativeWins: 0 }],
+      prizes: [{ name: "cup" }],
+    });
+    saveState(tabA);
+    expect(loadState().session).toEqual({ ...opened, deleteOnly: true });
+  });
+
+  it("survives the delete of this tab's own session", () => {
+    const tabA = round({ session: own });
+    saveState(tabA);
+    saveState(round({ session: opened }));
+    dropHandle(own);
+    expect(JSON.parse(store.get(KEY)!).session).toEqual(opened);
+    saveState({ ...tabA, session: null });
+    expect(tokens()).not.toContain("t1");
+    expect(loadState().session).toEqual(opened);
+  });
+
+  it("is erased by its own delete, wherever it is stored", () => {
+    saveState(round({ session: opened }));
+    saveState(round());
+    saveState(round({ session: opened }));
+    dropHandle(opened);
+    expect(tokens()).not.toContain("t2");
+  });
+
+  it("survives saving and dropping a delete-only handle", () => {
+    const left = { ...own, deleteOnly: true as const };
+    saveState(round({ session: opened }));
+    saveLeftHandle(left);
+    dropHandle(left);
+    expect(loadState()).toEqual(round({ session: opened }));
+  });
+
+  it("is not overwritten when there is no room to move it", () => {
+    saveState(round({ session: opened }));
+    const { setItem } = localStorage;
+    localStorage.setItem = (k, v) => {
+      if (k !== KEY) throw new Error("quota");
+      setItem(k, v);
+    };
+    saveState(round());
+    expect(loadState().session).toEqual(opened);
   });
 });
 

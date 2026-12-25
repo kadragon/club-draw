@@ -77,7 +77,8 @@ import {
   canDeleteParticipant,
   clampSpinMs,
   DEFAULT_SETTINGS,
-  dropLeftHandle,
+  dropHandle,
+  hasDisplacedSession,
   loadState,
   makeParticipant,
   makePrize,
@@ -1029,8 +1030,13 @@ async function runSessionStep(step: () => Promise<void>) {
 function offerLeftHandle() {
   if (sessionBusy || state.session) return;
   state.session = nextLeftHandle();
-  if (!state.session) return;
-  els.sessionMsg.textContent = `${els.sessionMsg.textContent} ${NAMES_LEFT_NOTICE}`.trim();
+  // A session that another tab may still be running is only announced, not taken over.
+  const notice = state.session
+    ? NAMES_LEFT_NOTICE
+    : hasDisplacedSession()
+      ? "다른 탭에서 연 세션이 남아 있습니다. 새로고침하면 여기에 나타납니다."
+      : "";
+  els.sessionMsg.textContent = `${els.sessionMsg.textContent} ${notice}`.trim();
 }
 
 /**
@@ -1337,7 +1343,7 @@ els.sessionOpen.addEventListener("click", () => {
         persist();
         renderSession();
       },
-      release: dropLeftHandle,
+      release: dropHandle,
     });
     picksExpired = false;
     if (outcome !== "opened") {
@@ -1376,15 +1382,15 @@ els.sessionDelete.addEventListener("click", async () => {
   }
   void runSessionStep(async () => {
     const outcome = await deleteRound(state, fetchApi, s, spinLocked);
-    if (outcome === "stale") return;
     if (outcome === "draw-locked") {
       els.sessionMsg.textContent = "추첨 중에는 삭제할 수 없습니다. 멈춘 뒤 다시 삭제하세요.";
       return;
     }
-    // A delete-only handle is not part of this round, and another tab may have stored a
-    // session meanwhile that a full save would overwrite.
+    // Dropped before the save, which would keep a stored handle this tab no longer holds.
+    dropHandle(s);
+    if (outcome === "stale") return;
+    // A delete-only handle is not part of this round, so there is no round change to save.
     if (!s.deleteOnly) persist();
-    dropLeftHandle(s);
     renderSession();
     els.sessionMsg.textContent = "서버에서 세션을 삭제했습니다.";
   });
@@ -1502,8 +1508,8 @@ els.resultCopy.addEventListener("click", async () => {
 function startNewRound(end: () => void) {
   const dropped = state.session;
   end();
-  // The operator confirmed that this token goes; its own entry must not bring it back.
-  if (dropped?.deleteOnly) dropLeftHandle(dropped);
+  // The operator confirmed that this token goes; the save below would keep it otherwise.
+  if (dropped) dropHandle(dropped);
   els.sessionMsg.textContent = "";
   ladderRun = null;
   els.overlay.hidden = true;
