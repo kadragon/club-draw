@@ -77,7 +77,8 @@ import {
   canDeleteParticipant,
   clampSpinMs,
   DEFAULT_SETTINGS,
-  dropLeftHandle,
+  dropHandle,
+  hasDisplacedSession,
   loadState,
   makeParticipant,
   makePrize,
@@ -186,8 +187,8 @@ const els = {
  */
 let picksExpired = false;
 
-function persist() {
-  saveState(picksExpired ? { ...state, picks: {} } : state);
+function persist(): boolean {
+  return saveState(picksExpired ? { ...state, picks: {} } : state);
 }
 
 /** Trigger a file download in the browser without any server round-trip. */
@@ -976,12 +977,13 @@ const fetchApi = (url: string, init?: RequestInit) => fetch(url, init);
 
 /**
  * Card is shown in preference mode, and also whenever a session handle exists so the
- * operator token never becomes unreachable just because the mode was toggled.
+ * operator token never becomes unreachable just because the mode was toggled. A waiting
+ * session of another tab counts too: the card tells how to reach it.
  */
 function renderSession() {
   const s = state.session;
-  els.sessionCard.hidden = state.settings.mode !== "preference" && !s;
-  els.sessionNew.hidden = !!s;
+  els.sessionCard.hidden = state.settings.mode !== "preference" && !s && !hasDisplacedSession();
+  els.sessionNew.hidden = !!s || state.settings.mode !== "preference";
   els.sessionLive.hidden = !s;
   els.sessionOpen.disabled = sessionBusy;
   if (!s) {
@@ -1029,8 +1031,17 @@ async function runSessionStep(step: () => Promise<void>) {
 function offerLeftHandle() {
   if (sessionBusy || state.session) return;
   state.session = nextLeftHandle();
-  if (!state.session) return;
-  els.sessionMsg.textContent = `${els.sessionMsg.textContent} ${NAMES_LEFT_NOTICE}`.trim();
+  // A session that another tab may still be running is only announced, not taken over.
+  const notice = state.session
+    ? NAMES_LEFT_NOTICE
+    : hasDisplacedSession()
+      ? `다른 탭에서 연 세션이 남아 있습니다. ${
+          Object.keys(state.picks).length > 0
+            ? "이번 추첨을 마치고 세션 초기화를 한 뒤 새로고침하면"
+            : "새로고침하면"
+        } 여기에 나타납니다.`
+      : "";
+  els.sessionMsg.textContent = `${els.sessionMsg.textContent} ${notice}`.trim();
 }
 
 /**
@@ -1056,9 +1067,13 @@ async function pullPicks() {
     els.sessionMsg.textContent = "추첨 중에는 반영할 수 없습니다. 멈춘 뒤 다시 가져오세요.";
     return;
   }
-  persist();
+  const saved = persist();
   renderPools();
-  els.sessionMsg.textContent = `${pulled.pickers}명의 선택을 반영했습니다. 이제 네트워크 없이 추첨할 수 있습니다.`;
+  els.sessionMsg.textContent = `${pulled.pickers}명의 선택을 반영했습니다. ${
+    saved
+      ? "이제 네트워크 없이 추첨할 수 있습니다."
+      : "이 브라우저에 저장하지 못했으니 새로고침하지 말고 추첨하세요. 새로고침했다면 선택 결과를 다시 가져오세요."
+  }`;
 }
 
 // ── Draw flow ───────────────────────────────────────────────────────────────
@@ -1337,7 +1352,7 @@ els.sessionOpen.addEventListener("click", () => {
         persist();
         renderSession();
       },
-      release: dropLeftHandle,
+      release: dropHandle,
     });
     picksExpired = false;
     if (outcome !== "opened") {
@@ -1347,9 +1362,11 @@ els.sessionOpen.addEventListener("click", () => {
           : "요청 중 명단이나 상품이 교체되었습니다. 세션을 다시 개설하세요.";
       return;
     }
-    persist();
+    const saved = persist();
     renderPools();
-    els.sessionMsg.textContent = "세션을 열었습니다. 운영자 토큰을 복사해 보관하세요.";
+    els.sessionMsg.textContent = saved
+      ? "세션을 열었습니다. 운영자 토큰을 복사해 보관하세요."
+      : "세션을 열었지만 이 브라우저에 저장하지 못했습니다. 새로고침하면 토큰이 사라지니 지금 복사해 보관하세요.";
   });
 });
 els.sessionClose.addEventListener("click", () => {
@@ -1376,15 +1393,15 @@ els.sessionDelete.addEventListener("click", async () => {
   }
   void runSessionStep(async () => {
     const outcome = await deleteRound(state, fetchApi, s, spinLocked);
-    if (outcome === "stale") return;
     if (outcome === "draw-locked") {
       els.sessionMsg.textContent = "추첨 중에는 삭제할 수 없습니다. 멈춘 뒤 다시 삭제하세요.";
       return;
     }
-    // A delete-only handle is not part of this round, and another tab may have stored a
-    // session meanwhile that a full save would overwrite.
+    // Dropped before the save, which would keep a stored handle this tab no longer holds.
+    dropHandle(s);
+    if (outcome === "stale") return;
+    // A delete-only handle is not part of this round, so there is no round change to save.
     if (!s.deleteOnly) persist();
-    dropLeftHandle(s);
     renderSession();
     els.sessionMsg.textContent = "서버에서 세션을 삭제했습니다.";
   });
@@ -1502,8 +1519,8 @@ els.resultCopy.addEventListener("click", async () => {
 function startNewRound(end: () => void) {
   const dropped = state.session;
   end();
-  // The operator confirmed that this token goes; its own entry must not bring it back.
-  if (dropped?.deleteOnly) dropLeftHandle(dropped);
+  // The operator confirmed that this token goes; the save below would keep it otherwise.
+  if (dropped) dropHandle(dropped);
   els.sessionMsg.textContent = "";
   ladderRun = null;
   els.overlay.hidden = true;
@@ -1613,4 +1630,5 @@ if (import.meta.env.DEV) {
 }
 
 // ── Boot ────────────────────────────────────────────────────────────────────
+offerLeftHandle(); // a waiting session of another tab is announced
 renderAll();

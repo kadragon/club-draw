@@ -15,7 +15,7 @@ import {
   sessionDiscardWarning,
   sessionErrorMessage,
 } from "./session.js";
-import type { AppState } from "./state.js";
+import { type AppState, sharesId } from "./state.js";
 import type { SessionRef } from "./types.js";
 
 /**
@@ -76,9 +76,11 @@ export async function openRound(
   { settled, hold, release }: OpenHooks,
 ): Promise<OpenOutcome> {
   const { records } = state;
+  const participantIds = payload.participants.map((e) => e.id);
+  const prizeIds = payload.prizes.map((e) => e.id);
   const lost = (): Exclude<OpenOutcome, "opened"> | null => {
-    if (!sharesId(payload.participants, state.participants)) return "roster-replaced";
-    if (!sharesId(payload.prizes, state.prizes)) return "roster-replaced";
+    if (!sharesId(participantIds, state.participants)) return "roster-replaced";
+    if (!sharesId(prizeIds, state.prizes)) return "roster-replaced";
     // A reset keeps the ids but always starts a new records array.
     return state.records === records ? null : "reset";
   };
@@ -99,11 +101,6 @@ export async function openRound(
   // Picks from any earlier round belong to that round's session, not this one.
   state.picks = {};
   return "opened";
-}
-
-function sharesId(sent: readonly { id: string }[], local: readonly { id: string }[]): boolean {
-  const known = new Set(local.map((e) => e.id));
-  return sent.some((e) => known.has(e.id));
 }
 
 /**

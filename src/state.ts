@@ -21,8 +21,11 @@ export interface AppState {
 }
 
 const KEY = "club-draw:v1";
-/** One entry per delete-only session handle, see {@link saveLeftHandle}. */
-const LEFT_PREFIX = "club-draw:left:";
+/**
+ * One entry per session handle, see {@link saveState}; a delete-only one may be here alone
+ * ({@link saveLeftHandle}).
+ */
+const HANDLE_PREFIX = "club-draw:left:";
 
 /**
  * Spin duration bounds (ms) — the single source for the clamp in {@link loadState},
@@ -144,8 +147,8 @@ function isObj(v: unknown): v is Record<string, unknown> {
  */
 export function loadState(): AppState {
   const state = readState();
-  // One session is shown at a time; a left handle waits until the slot is free.
-  state.session ??= nextLeftHandle();
+  // One session is shown at a time; the other handles wait until the slot is free.
+  if (!state.session) adoptHandle(state);
   return state;
 }
 
@@ -206,55 +209,129 @@ function clampInt(v: number, lo: number, hi: number, fallback: number): number {
   return Math.min(hi, Math.max(lo, Math.round(v)));
 }
 
-export function saveState(state: AppState): void {
+/**
+ * Save the whole state of this tab; false when it could not be stored. Every tab overwrites
+ * the same entry, so a session handle, the only copy of its operator token, also gets a key
+ * of its own: this tab's one, and one that is found in the entry. A handle that is meant to
+ * go is dropped with {@link dropHandle} before the save.
+ */
+export function saveState(state: AppState): boolean {
   try {
+    const stored = readState();
+    // One try for all writes: when a handle has no room, the entry must not be overwritten.
+    if (stored.session && stored.session.id !== state.session?.id) writeRound(stored);
+    writeRound(state);
     localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
   } catch {
     // storage full / unavailable — non-fatal for an in-memory session.
+    return false;
   }
 }
 
-/**
- * Save a handle that is kept only to delete its session. It gets a key of its own: every
- * tab overwrites the whole {@link KEY} entry, and the one session slot there may hold a
- * session that another tab opened.
- */
+/** A handle under its own key, with what is needed to show it beside a roster again. */
+type StoredHandle = SessionRef & {
+  participantIds?: string[];
+  prizeIds?: string[];
+  picks?: PicksMap;
+};
+
+function writeHandle(handle: StoredHandle): void {
+  localStorage.setItem(HANDLE_PREFIX + handle.id, JSON.stringify(handle));
+}
+
+function writeRound({ session, participants, prizes, picks }: AppState): void {
+  if (!session) return;
+  writeHandle({
+    ...session,
+    participantIds: participants.map((p) => p.id),
+    prizeIds: prizes.map((z) => z.id),
+    picks,
+  });
+}
+
+/** Save a handle that is kept only to delete its session, without touching {@link KEY}. */
 export function saveLeftHandle(session: SessionRef): void {
   try {
-    localStorage.setItem(LEFT_PREFIX + session.id, JSON.stringify(session));
+    writeHandle(session);
   } catch {
     // storage full / unavailable — the handle stays in memory, see saveState.
   }
 }
 
 /**
- * Forget a delete-only handle: the server deleted its session, or the operator dropped it.
- * The roster entry is written only when it holds this handle too, as it does after a save
- * while the handle was shown.
+ * Forget a handle: the server deleted its session, or the operator dropped it. The roster
+ * entry is written only when it holds this handle too; another tab's session stays there.
  */
-export function dropLeftHandle(session: SessionRef): void {
+export function dropHandle(session: SessionRef): void {
   try {
-    localStorage.removeItem(LEFT_PREFIX + session.id);
+    localStorage.removeItem(HANDLE_PREFIX + session.id);
+    const stored = readState();
+    if (stored.session?.id !== session.id) return;
+    localStorage.setItem(KEY, JSON.stringify({ ...stored, session: null }));
   } catch {
     // storage unavailable — nothing was stored either.
   }
-  const stored = readState();
-  if (stored.session?.id === session.id) saveState({ ...stored, session: null });
 }
 
-/** A stored delete-only handle, or null when no names are left on the server. */
-export function nextLeftHandle(): SessionRef | null {
+function storedHandles(): StoredHandle[] {
+  const handles: StoredHandle[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (!key?.startsWith(LEFT_PREFIX)) continue;
-      const session = readSession(JSON.parse(localStorage.getItem(key) ?? "null"));
-      if (session) return { ...session, deleteOnly: true };
+      if (!key?.startsWith(HANDLE_PREFIX)) continue;
+      const data = JSON.parse(localStorage.getItem(key) ?? "null") as StoredHandle | null;
+      const session = readSession(data);
+      if (!session) continue;
+      handles.push({ ...data, ...session });
     }
   } catch {
     // storage unavailable — no handle to offer.
   }
-  return null;
+  return handles;
+}
+
+/** A stored delete-only handle, or null when no names of a dropped round are on the server. */
+export function nextLeftHandle(): SessionRef | null {
+  const left = storedHandles().find((h) => h.deleteOnly);
+  return left ? { ...toRef(left), deleteOnly: true } : null;
+}
+
+/** Whether a session of another tab is stored; ask only while this tab has none. */
+export function hasDisplacedSession(): boolean {
+  return storedHandles().some((h) => !h.deleteOnly);
+}
+
+/**
+ * Fill the free session slot after a load. A displaced session of this roster comes first,
+ * together with its own picks. While the saved round still has picks of a deleted session it
+ * waits: the pools must never be those of another session than the one shown. For another
+ * roster its picks would match nothing and every prize would silently fall back, so there it
+ * can only be deleted.
+ */
+function adoptHandle(state: AppState): void {
+  const isOwn = (h: StoredHandle) =>
+    !h.deleteOnly &&
+    sharesId(h.participantIds ?? [], state.participants) &&
+    sharesId(h.prizeIds ?? [], state.prizes);
+  const handles = storedHandles();
+  const own = handles.find(isOwn);
+  if (own && Object.keys(state.picks).length === 0) {
+    state.session = toRef(own);
+    state.picks = readPicks(own.picks);
+    return;
+  }
+  const other = handles.find((h) => !isOwn(h));
+  if (other) state.session = { ...toRef(other), deleteOnly: true };
+}
+
+function toRef({ id, adminToken, closedAt, deleteOnly }: StoredHandle): SessionRef {
+  return { id, adminToken, closedAt, ...(deleteOnly ? { deleteOnly } : {}) };
+}
+
+/** Whether any of the ids a session was opened with is still in the local list. */
+export function sharesId(sent: readonly string[], local: readonly { id: string }[]): boolean {
+  return local.some((e) => sent.includes(e.id));
 }
 
 /**
