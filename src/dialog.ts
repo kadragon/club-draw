@@ -16,6 +16,7 @@ export function createDialog(
   closeBtn: HTMLElement,
   returnTo: HTMLElement,
 ): Dialog {
+  trapButtonFocus(overlay);
   const isOpen = () => !overlay.hidden;
   const close = () => {
     if (!isOpen()) return;
@@ -34,4 +35,16 @@ export function createDialog(
     },
     close,
   };
+}
+
+/** Keep keyboard navigation inside an overlay whose controls are buttons. */
+export function trapButtonFocus(overlay: HTMLElement): void {
+  overlay.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab") return;
+    const buttons = [...overlay.querySelectorAll("button")];
+    const index = buttons.indexOf(event.target as HTMLButtonElement);
+    const step = event.shiftKey ? -1 : 1;
+    event.preventDefault();
+    buttons[(index + step + buttons.length) % buttons.length]!.focus();
+  });
 }

@@ -229,7 +229,10 @@ export function saveState(state: AppState): boolean {
     // One try for all writes: when a handle has no room, the entry must not be overwritten.
     if (stored.session && stored.session.id !== state.session?.id) writeRound(stored);
     const { picksExpired, ...kept } = state;
-    const current: AppState = { ...kept, session: liveSession(state.session) };
+    const current: AppState = {
+      ...kept,
+      session: state.session && borrowed.has(state.session) ? null : liveSession(state.session),
+    };
     if (picksExpired) current.picks = {};
     writeRound(current);
     localStorage.setItem(KEY, JSON.stringify(current));
@@ -320,6 +323,9 @@ export function dropDeletedSession(state: AppState): boolean {
   return true;
 }
 
+// A restriction for this roster only. Never serialize this view in either storage entry.
+const borrowed = new WeakSet<SessionRef>();
+
 function storedHandles(): StoredHandle[] {
   const handles: StoredHandle[] = [];
   try {
@@ -368,7 +374,10 @@ function adoptHandle(state: AppState): void {
     return;
   }
   const other = handles.find((h) => !isOwn(h));
-  if (other) state.session = { ...toRef(other), deleteOnly: true };
+  if (other) {
+    state.session = { ...toRef(other), deleteOnly: true };
+    if (!other.deleteOnly) borrowed.add(state.session);
+  }
 }
 
 function toRef({ id, adminToken, closedAt, deleteOnly }: StoredHandle): SessionRef {

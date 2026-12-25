@@ -2,16 +2,21 @@ import { describe, expect, it } from "vitest";
 import { createDialog } from "../src/dialog.js";
 
 /** Runs in the `node` environment: just the element parts the module uses. */
-function page() {
+function page(withCopy = false) {
+  let keydown: ((e: KeyboardEvent) => void) | undefined;
   let focused = "";
   const element = (name: string) => {
     const listeners: ((e: { target: unknown }) => void)[] = [];
     const el = {
+      querySelectorAll: (): HTMLElement[] => (withCopy ? [closeBtn.el, copy.el] : [closeBtn.el]),
       hidden: true,
       focus: () => {
         focused = name;
       },
-      addEventListener: (_: string, l: (e: { target: unknown }) => void) => void listeners.push(l),
+      addEventListener: (type: string, l: (e: { target: unknown }) => void) => {
+        if (type === "keydown") keydown = l;
+        else listeners.push(l);
+      },
     };
     /** A click on `target`, as it reaches this element. */
     const click = (target: unknown = el) => {
@@ -21,12 +26,37 @@ function page() {
   };
   const overlay = element("overlay");
   const closeBtn = element("close");
+  const copy = element("copy");
   const opener = element("opener");
   const dialog = createDialog(overlay.el, closeBtn.el, opener.el);
-  return { dialog, overlay, closeBtn, focused: () => focused };
+  const tab = (shiftKey: boolean) => {
+    let prevented = false;
+    const target = focused === "copy" ? copy.el : closeBtn.el;
+    keydown?.({
+      key: "Tab",
+      shiftKey,
+      target,
+      preventDefault: () => {
+        prevented = true;
+      },
+    } as unknown as KeyboardEvent);
+    expect(prevented).toBe(true);
+  };
+  return { tab, dialog, overlay, closeBtn, focused: () => focused };
 }
 
 describe("createDialog", () => {
+  it.each([false, true])("cycles Tab in both directions (copy button=%s)", (withCopy) => {
+    const { dialog, tab, focused } = page(withCopy);
+    dialog.open();
+    for (const shift of [true, false]) {
+      tab(shift);
+      expect(focused()).toBe(withCopy ? "copy" : "close");
+      tab(shift);
+      expect(focused()).toBe("close");
+    }
+  });
+
   it("opens with focus on the close button", () => {
     const { dialog, overlay, focused } = page();
     expect(dialog.isOpen()).toBe(false);
