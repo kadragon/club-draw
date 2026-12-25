@@ -97,7 +97,7 @@ const APOSTROPHES_GUARDED = "apostrophes-guarded";
  * ends: otherwise its last quote belongs to a later name, and the lines between are people.
  */
 const QUOTED =
-  /"(?:([^"\r\n]*(?:""[^"\r\n]*)*)"(?!")|([^"]*(?:""[^"]*)*)"(?=[ \t]*(?:[,\r\n]|$)))/y;
+  /"(?:([^"\r\n]*(?:""[^"\r\n]*)*)"(?!")|([^"]*(?:""[^"]*)*)"(?=[^\S\r\n]*(?:[,\r\n]|$)))/y;
 
 /**
  * Parse CSV text into rows of fields. RFC-4180-ish: double-quoted fields may

@@ -91,6 +91,14 @@ describe("parseRoster", () => {
     expect(parseRoster(text).map((r) => r.name)).toEqual(names);
   });
 
+  it("ends a quoted field with a line break before any kind of space", () => {
+    expect(parseRoster('"Kim\nLee"\u3000,2\n"Park\nChoi"\u00a0 \nJung')).toEqual([
+      { name: "Kim\nLee", cumulativeWins: 2 },
+      { name: "Park\nChoi", cumulativeWins: 0 },
+      { name: "Jung", cumulativeWins: 0 },
+    ]);
+  });
+
   it("handles CRLF line endings", () => {
     expect(parseRoster("Alice,1\r\nBob,2")).toEqual([
       { name: "Alice", cumulativeWins: 1 },
