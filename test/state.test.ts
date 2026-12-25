@@ -5,7 +5,9 @@ import {
   canDeleteParticipant,
   DEFAULT_SETTINGS,
   defaultState,
+  dropDeletedSession,
   dropHandle,
+  forgetDeleted,
   hasDisplacedSession,
   loadState,
   nextLeftHandle,
@@ -471,6 +473,70 @@ describe("two tabs — a session token stored by another tab", () => {
     resetSessionState(tabA);
     saveState(tabA);
     expect(loadState()).toMatchObject({ session: opened, picks: { z1: ["a"] } });
+  });
+});
+
+// Both tabs show the same session; each holds its own copy of the handle in memory.
+describe("two tabs — a session that the other tab deletes on the server", () => {
+  const shared = { id: "s1", adminToken: "t1", closedAt: null };
+  const tab = (): AppState => ({
+    ...defaultState(),
+    participants: [p("a")],
+    prizes: [{ id: "z1", name: "gift", drawn: false, winnerId: undefined }],
+    picks: { z1: ["a"] },
+    session: { ...shared },
+  });
+  const tokens = () => [...store.values()].join("\n");
+
+  it("is not stored again by a save, and the tab lets go of it but keeps its picks", () => {
+    const tabB = tab();
+    saveState(tab());
+    forgetDeleted(shared);
+    expect(tokens()).not.toContain("t1");
+
+    tabB.settings.sound = false;
+    expect(saveState(tabB)).toBe(true);
+    expect(tokens()).not.toContain("t1");
+    expect(loadState()).toEqual({ ...tabB, session: null });
+
+    expect(dropDeletedSession(tabB)).toBe(true);
+    expect(tabB.session).toBeNull();
+    expect(tabB.picks).toEqual({ z1: ["a"] });
+    expect(dropDeletedSession(tabB)).toBe(false);
+  });
+
+  it("is not stored again as a delete-only handle when this tab's own delete fails", () => {
+    saveState(tab());
+    forgetDeleted(shared);
+    saveLeftHandle({ ...shared, deleteOnly: true });
+    expect(tokens()).not.toContain("t1");
+    expect(nextLeftHandle()).toBeNull();
+  });
+
+  it("is ignored in a copy that is stored anyway (a tab with the earlier version)", () => {
+    forgetDeleted(shared);
+    store.set(KEY, JSON.stringify(tab()));
+    store.set("club-draw:left:s1", JSON.stringify(shared));
+    expect(loadState().session).toBeNull();
+    expect(hasDisplacedSession()).toBe(false);
+  });
+
+  it("does not take a session opened afterwards", () => {
+    const next = { id: "s2", adminToken: "t2", closedAt: null };
+    const tabB = { ...tab(), session: next };
+    forgetDeleted(shared);
+    saveState(tabB);
+    expect(dropDeletedSession(tabB)).toBe(false);
+    expect(loadState().session).toEqual(next);
+  });
+
+  it("stays with this tab when the other one only resets or restores", () => {
+    const tabB = tab();
+    saveState(tab());
+    dropHandle(shared); // what a reset and a restore call
+    expect(dropDeletedSession(tabB)).toBe(false);
+    saveState(tabB);
+    expect(loadState().session).toEqual(shared);
   });
 });
 
