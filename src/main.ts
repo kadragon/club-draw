@@ -183,15 +183,8 @@ const els = {
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────
-/**
- * True while a new session waits for a draw to settle before the earlier round's picks
- * are cleared. The running draw still needs them in memory, but a reload must not pair
- * them with the new session, so no save may include them.
- */
-let picksExpired = false;
-
 function persist(): boolean {
-  const saved = saveState(picksExpired ? { ...state, picks: {} } : state);
+  const saved = saveState(state);
   letGoOfDeleted();
   return saved;
 }
@@ -1347,13 +1340,11 @@ els.sessionOpen.addEventListener("click", () => {
           saveLeftHandle(session);
           return;
         }
-        picksExpired = true;
         persist();
         renderSession();
       },
       release: forgetDeleted,
     });
-    picksExpired = false;
     if (outcome !== "opened") {
       els.sessionMsg.textContent =
         outcome === "reset"

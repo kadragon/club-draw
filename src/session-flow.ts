@@ -67,7 +67,8 @@ export type OpenOutcome =
  * throws, see {@link eraseSession}.
  *
  * During a draw only the handle is stored; clearing the picks changes the pool, and
- * deleting an orphan is a request, so both wait until the draw has settled.
+ * deleting an orphan is a request, so both wait until the draw has settled. Until then the
+ * earlier picks count as expired, so no save pairs them with the new session.
  */
 export async function openRound(
   state: AppState,
@@ -89,6 +90,7 @@ export async function openRound(
   const outcome = lost();
   const session: SessionRef = { id: sessionId, adminToken, closedAt: null };
   if (outcome !== null) session.deleteOnly = true;
+  else state.picksExpired = true;
   state.session = session;
   hold(session);
   await settled();
@@ -100,6 +102,7 @@ export async function openRound(
   }
   // Picks from any earlier round belong to that round's session, not this one.
   state.picks = {};
+  state.picksExpired = false;
   return "opened";
 }
 
