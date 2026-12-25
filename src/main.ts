@@ -48,6 +48,7 @@ import {
   revealAt,
   setSlot,
   syncRun,
+  togglePick,
   toggleRunRung,
   waitingPlayers,
 } from "./ladder-run.js";
@@ -516,8 +517,6 @@ function renderAll() {
 // unrevealed remainder back to undrawn.
 
 let ladderRun: LadderRun | null = null;
-/** Roster chip picked for placement; the next top-slot click places this player. */
-let ladderPick: string | null = null;
 /** Rung density for generated ladders; a session-only operator choice. */
 let ladderDensity: LadderDensity = "normal";
 /** True while a reveal animation plays; one path at a time, no edits meanwhile. */
@@ -537,17 +536,6 @@ const ladderActive = (): boolean => activeMethod() === "ladder";
 /** Locked with results still hidden: roster/prize edits would orphan the draw. */
 function ladderInFlight(): boolean {
   return ladderRun !== null && isLocked(ladderRun) && !isDone(ladderRun);
-}
-
-/** Keep the run in step with the roster and the method; a rebuilt run drops the picked chip. */
-function syncLadderRun() {
-  if (!ladderActive()) {
-    if (!ladderInFlight()) ladderRun = null;
-    return;
-  }
-  const before = ladderRun;
-  ladderRun = syncRun(before, state.participants, state.prizes, ladderDensity);
-  if (ladderRun !== before || !ladderRun) ladderPick = null;
 }
 
 function renderLadderCanvas() {
@@ -603,7 +591,7 @@ function renderLadderPlacement() {
   els.ladderSlots.style.height = `${band + 4}px`;
   els.ladderSlots.classList.toggle(
     "is-armed",
-    ladderPick !== null || (run?.placement.some((_, c) => revealable(c)) ?? false),
+    !!run && (run.picked !== null || run.placement.some((_, c) => revealable(c))),
   );
   els.ladderSlots.replaceChildren(
     ...(run?.placement ?? []).map((_, c) => {
@@ -632,10 +620,9 @@ function renderLadderPlacement() {
       const k = (colors.get(p.id) ?? 0) % PALETTE.length;
       b.style.setProperty("--chip-bg", PALETTE[k]!);
       b.style.setProperty("--chip-ink", LABEL_INK[k]!);
-      b.setAttribute("aria-pressed", String(ladderPick === p.id));
+      b.setAttribute("aria-pressed", String(run?.picked === p.id));
       b.addEventListener("click", () => {
-        ladderPick = ladderPick === p.id ? null : p.id;
-        syncControls();
+        if (run && togglePick(run, p.id)) syncControls();
       });
       return b;
     }),
@@ -656,20 +643,16 @@ function onLadderSlot(col: number) {
     void revealLadderAt(col);
     return;
   }
-  if (!setSlot(run, col, ladderPick)) return;
-  ladderPick = null;
-  syncControls();
+  if (setSlot(run, col)) syncControls();
 }
 
 function fillLadder() {
-  if (!ladderRun || !fillSlots(ladderRun)) return;
-  ladderPick = null;
-  syncControls();
+  if (ladderRun && fillSlots(ladderRun)) syncControls();
 }
 
 /** Header, buttons and status for the ladder; the wheel's START gate does not apply. */
 function syncLadderControls() {
-  syncLadderRun();
+  ladderRun = syncRun(ladderRun, state.participants, state.prizes, ladderDensity);
   renderLadder();
   els.modeBadge.hidden = true;
   const run = ladderRun;
@@ -726,7 +709,6 @@ function newLadder() {
   if (!ladderActive() || ladderInFlight()) return;
   if (!ladderRun || !regenerateRungs(ladderRun, ladderDensity)) {
     ladderRun = buildRun(state.participants, state.prizes, ladderDensity);
-    ladderPick = null;
   }
   syncControls();
 }
@@ -735,9 +717,7 @@ function newLadder() {
 function lockLadder() {
   unlockAudio();
   if (els.ladderLock.getAttribute("aria-disabled") === "true") return;
-  if (!ladderRun || !lockRun(ladderRun)) return;
-  ladderPick = null;
-  syncControls();
+  if (ladderRun && lockRun(ladderRun)) syncControls();
 }
 
 /** Add or remove the rung at `at` on an unlocked run. False when the add is illegal. */

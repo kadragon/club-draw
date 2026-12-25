@@ -14,6 +14,7 @@ import {
   revealAt,
   setSlot,
   syncRun,
+  togglePick,
   toggleRunRung,
   waitingPlayers,
 } from "../src/ladder-run.js";
@@ -38,6 +39,12 @@ const build = (players: Participant[], prizes: Prize[]): LadderRun => {
   return run;
 };
 
+/** Seat `id` on `col` the way the operator does: pick the chip, then press the slot. */
+function place(run: LadderRun, col: number, id: string): boolean {
+  togglePick(run, id);
+  return setSlot(run, col);
+}
+
 /** Remove every generated rung, then add `rungs`, through the public transition. */
 function setRungs(run: LadderRun, rungs: [row: number, col: number][]) {
   for (const r of [...run.ladder.rungs]) toggleRunRung(run, r);
@@ -56,7 +63,7 @@ function lockedRun(): LadderRun {
     [1, 1],
     [2, 2],
   ]);
-  for (const [col, id] of ["a", "b", "c", "d"].entries()) setSlot(run, col, id);
+  for (const [col, id] of ["a", "b", "c", "d"].entries()) place(run, col, id);
   expect(lockRun(run, zeroRng)).toBe(true);
   return run;
 }
@@ -106,19 +113,43 @@ describe("syncRun", () => {
 describe("open phase", () => {
   it("setSlot places, moves and clears; clearing an empty slot reports no change", () => {
     const run = build(people("A", "B"), prizeList("x"));
-    expect(setSlot(run, 0, "a")).toBe(true);
-    expect(setSlot(run, 1, "a")).toBe(true);
+    expect(place(run, 0, "a")).toBe(true);
+    expect(place(run, 1, "a")).toBe(true);
     expect(run.placement).toEqual([null, "a"]);
     expect(waitingPlayers(run).map((p) => p.id)).toEqual(["b"]);
     expect([playerAt(run, 0)?.id, playerAt(run, 1)?.id]).toEqual([undefined, "a"]);
-    expect(setSlot(run, 0, null)).toBe(false);
-    expect(setSlot(run, 1, null)).toBe(true);
+    expect(setSlot(run, 0)).toBe(false);
+    expect(setSlot(run, 1)).toBe(true);
     expect(run.placement).toEqual([null, null]);
+  });
+
+  it("the pick toggles, moves to another player and is used up by a placement", () => {
+    const run = build(people("A", "B"), prizeList("x"));
+    togglePick(run, "a");
+    togglePick(run, "a");
+    expect(run.picked).toBeNull();
+    togglePick(run, "a");
+    togglePick(run, "b");
+    expect(run.picked).toBe("b");
+    setSlot(run, 0);
+    expect(run.placement).toEqual(["b", null]);
+    expect(run.picked).toBeNull();
+  });
+
+  it("the pick survives new rungs, but not a random fill or a rebuilt run", () => {
+    const run = build(people("A", "B"), prizeList("x"));
+    togglePick(run, "a");
+    regenerateRungs(run, "high");
+    toggleRunRung(run, run.ladder.rungs[0]!);
+    expect(syncRun(run, people("A", "B"), prizeList("x"), "normal")?.picked).toBe("a");
+    expect(syncRun(run, people("A", "B", "C"), prizeList("x"), "normal")?.picked).toBeNull();
+    fillSlots(run);
+    expect(run.picked).toBeNull();
   });
 
   it("fillSlots seats everyone and keeps who was already placed", () => {
     const run = build(people("A", "B", "C"), prizeList("x"));
-    setSlot(run, 1, "a");
+    place(run, 1, "a");
     expect(fillSlots(run, zeroRng)).toBe(true);
     expect(run.placement).toEqual(["c", "a", "b"]);
     expect(isPlaced(run)).toBe(true);
@@ -135,7 +166,7 @@ describe("open phase", () => {
 
   it("regenerating clears the edited mark and keeps the placement", () => {
     const run = build(people("A", "B"), prizeList("x"));
-    setSlot(run, 0, "b");
+    place(run, 0, "b");
     setRungs(run, []);
     expect(run.ladder.rungs).toEqual([]);
     expect(regenerateRungs(run, "normal", zeroRng)).toBe(true);
@@ -146,7 +177,7 @@ describe("open phase", () => {
 
   it("does not lock while a top slot is empty", () => {
     const run = build(people("A", "B"), prizeList("x"));
-    setSlot(run, 0, "a");
+    place(run, 0, "a");
     expect(lockRun(run)).toBe(false);
     expect(run.slots).toBeNull();
   });
@@ -170,8 +201,8 @@ describe("lock — the one draw", () => {
   it("refuses every edit and a second draw afterwards", () => {
     const run = lockedRun();
     const before = { ...run };
-    expect(setSlot(run, 0, null)).toBe(false);
-    expect(setSlot(run, 0, "b")).toBe(false);
+    expect(setSlot(run, 0)).toBe(false);
+    expect(togglePick(run, "b")).toBe(false);
     expect(fillSlots(run)).toBe(false);
     expect(toggleRunRung(run, { row: 5, col: 0 })).toBe(false);
     expect(regenerateRungs(run, "high")).toBe(false);
@@ -207,7 +238,7 @@ describe("every transition reaches the renderer past its cached base", () => {
 
   it("place, fill, toggle, regenerate, lock, reveal", () => {
     const run = build(people("A", "B", "C"), prizeList("x"));
-    expect(goesStale(run, () => setSlot(run, 0, "a"))).toBe(true);
+    expect(goesStale(run, () => place(run, 0, "a"))).toBe(true);
     expect(goesStale(run, () => fillSlots(run))).toBe(true);
     expect(goesStale(run, () => toggleRunRung(run, run.ladder.rungs[0]!))).toBe(true);
     expect(goesStale(run, () => regenerateRungs(run, "low"))).toBe(true);

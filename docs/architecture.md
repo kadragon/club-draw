@@ -52,7 +52,7 @@ worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker�
 | `src/entries.ts` | 세션 API가 주고받는 명단·상품 항목(`Entry`)과 이름 규칙(`NAME_MAX`·`nameError`). 운영자 화면과 Worker 공용 | ✅ 테스트됨 |
 | `src/draw.ts` | `selectWinner`(crypto 가중 추첨)·`candidatesFor`(모드별 후보·폴백)·`buildWheel`·`computeTargetRotation`·`wedgeAtPointer` | ✅ 테스트됨 |
 | `src/ladder.ts` | 사다리 코어: `canPlaceRung`·`toggleRung`·`generateRungs`(밀도 3단계)·`traceLadder`·`shuffleSlots`(잠금 시 결정)·배치(`placeAt`·`fillRandom`) | ✅ 테스트됨 |
-| `src/ladder-run.ts` | 사다리 한 판(`LadderRun`)의 생성·동기화·상태 전이: 편집(`setSlot`·`fillSlots`·`toggleRunRung`·`regenerateRungs`) → `lockRun`(추첨 1회) → `revealAt`. 잠금 후 편집·재추첨 거부는 여기서만 판정, 필드는 호출자에게 읽기 전용. 조회 `playerAt`·`prizeAt` | ✅ 테스트됨 |
+| `src/ladder-run.ts` | 사다리 한 판(`LadderRun`)의 생성·동기화·상태 전이: 편집(`togglePick`·`setSlot`·`fillSlots`·`toggleRunRung`·`regenerateRungs`) → `lockRun`(추첨 1회) → `revealAt`. 잠금 후 편집·재추첨 거부는 여기서만 판정, 필드는 호출자에게 읽기 전용. 조회 `playerAt`·`prizeAt` | ✅ 테스트됨 |
 | `src/csv.ts` | `parseRoster`·`recordsToCSV` | ✅ 테스트됨 |
 | `src/state.ts` | localStorage 로드/저장(`club-draw:v1`), 부분/손상 페이로드 허용, `picks`·`session` 필드, 리셋·백업 복원, 누적 당첨 정규화 `normalizeWins`(모든 입력 경로 공용) | ✅ |
 | `src/session.ts` | 운영자 API 클라이언트(`openSession`·`closeSession`·`pullSnapshot`·`deleteSession`), 페이로드 빌드·에러 메시지 | ✅ 테스트됨 |
