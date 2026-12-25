@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { makeSpinEase } from "../src/wheel.js";
+import { describe, expect, it, vi } from "vitest";
+import { buildWheel } from "../src/draw.js";
+import { rosterColors } from "../src/ladder-view.js";
+import { createWheel, makeSpinEase, PALETTE } from "../src/wheel.js";
 
 describe("makeSpinEase — fairness guards", () => {
   const DURATIONS = [1000, 2000, 5000, 10000, 20000];
@@ -66,4 +68,40 @@ describe("makeSpinEase — fairness guards", () => {
       }
     }
   });
+});
+
+it("keeps ladder roster colors on reduced wheels after a win or preference filtering", () => {
+  const roster = ["Ann", "Bob", "Cat", "Dan"].map((name) => ({
+    id: name,
+    name,
+    cumulativeWins: 0,
+  }));
+  const colors = rosterColors(roster);
+  const fills: string[] = [];
+  const ctx = new Proxy(
+    {
+      fillStyle: "",
+      fill() {
+        if (PALETTE.includes(this.fillStyle)) fills.push(this.fillStyle);
+      },
+    },
+    { get: (target, key) => Reflect.get(target, key) ?? (() => {}) },
+  );
+  vi.stubGlobal("window", { devicePixelRatio: 1 });
+  try {
+    const wheel = createWheel({ getContext: () => ctx } as unknown as HTMLCanvasElement);
+    wheel.setWheel(
+      buildWheel(
+        roster.filter((p) => p.name !== "Bob"),
+        1,
+      ),
+      colors,
+    );
+    expect(fills).toEqual([PALETTE[0], PALETTE[2], PALETTE[3]]);
+    fills.length = 0;
+    wheel.setWheel(buildWheel(roster.slice(2), 1), colors);
+    expect(fills).toEqual([PALETTE[2], PALETTE[3]]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
