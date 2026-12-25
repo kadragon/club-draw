@@ -93,10 +93,18 @@ const OWN_APOSTROPHE_LEAD = /^'+[=+\-@\t\r]/;
 const APOSTROPHES_GUARDED = "apostrophes-guarded";
 
 /**
+ * A quoted field from its opening quote on. One that spans lines must end where the field
+ * ends: otherwise its last quote belongs to a later name, and the lines between are people.
+ */
+const QUOTED =
+  /"(?:([^"\r\n]*(?:""[^"\r\n]*)*)"(?!")|([^"]*(?:""[^"]*)*)"(?=[ \t]*(?:[,\r\n]|$)))/y;
+
+/**
  * Parse CSV text into rows of fields. RFC-4180-ish: double-quoted fields may
  * contain commas, quotes (escaped as `""`) and newlines; unquoted newlines end
  * a record. A quote opens such a field only at its start (spaces before it are
- * allowed); a later one, as in `Kim "Ace" Lee`, is a part of the text. Handling
+ * allowed); a later one, as in `Kim "Ace" Lee`, is a part of the text, and so is
+ * one that {@link QUOTED} finds no end for, as in a pasted `"Kim`. Handling
  * quoted newlines here (vs. naive line-splitting) keeps the export → import
  * roundtrip lossless for any field content.
  */
@@ -104,28 +112,14 @@ function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
-  let inQuotes = false;
   let i = 0;
   while (i < text.length) {
     const c = text[i]!;
-    if (inQuotes) {
-      if (c === '"') {
-        if (text[i + 1] === '"') {
-          field += '"';
-          i += 2;
-          continue;
-        }
-        inQuotes = false;
-        i++;
-        continue;
-      }
-      field += c;
-      i++;
-      continue;
-    }
-    if (c === '"' && field.trim() === "") {
-      inQuotes = true;
-      i++;
+    QUOTED.lastIndex = i;
+    const quoted = c === '"' && field.trim() === "" ? QUOTED.exec(text) : null;
+    if (quoted) {
+      field += (quoted[1] ?? quoted[2] ?? "").replaceAll('""', '"');
+      i = QUOTED.lastIndex;
     } else if (c === ",") {
       row.push(field);
       field = "";

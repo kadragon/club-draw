@@ -80,6 +80,17 @@ describe("parseRoster", () => {
     ]);
   });
 
+  it.each([
+    ['"Kim\nPark,2\nLee', ['"Kim', "Park", "Lee"]],
+    ['"Kim\r\nPark,2', ['"Kim', "Park"]],
+    ['"Kim""\nPark', ['"Kim""', "Park"]],
+    // The next quote opens another name; it does not close the first one.
+    ['"Kim\n"Lee, Jr.",2\nPark', ['"Kim', "Lee, Jr.", "Park"]],
+    ['"Kim\nLee "Ace" Park\nChoi', ['"Kim', 'Lee "Ace" Park', "Choi"]],
+  ])("reads a leading quote that is never closed as text: %j", (text, names) => {
+    expect(parseRoster(text).map((r) => r.name)).toEqual(names);
+  });
+
   it("handles CRLF line endings", () => {
     expect(parseRoster("Alice,1\r\nBob,2")).toEqual([
       { name: "Alice", cumulativeWins: 1 },
@@ -112,6 +123,12 @@ describe("CSV roundtrip", () => {
   it("roundtrips a name containing an embedded newline", () => {
     const ps: Participant[] = [{ id: "1", name: "Alice\nBob", cumulativeWins: 2 }];
     expect(parseRoster(participantsToCSV(ps))).toEqual([{ name: "Alice\nBob", cumulativeWins: 2 }]);
+  });
+
+  it("roundtrips names with a leading quote next to names with line breaks", () => {
+    const names = ['"Kim', '"Kim\n"Lee, Jr."', 'Park\n"', '"\r\n",', '""'];
+    const ps: Participant[] = names.map((name) => ({ id: name, name, cumulativeWins: 1 }));
+    expect(parseRoster(participantsToCSV(ps)).map((r) => r.name)).toEqual(names);
   });
 });
 
