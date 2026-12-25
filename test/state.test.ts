@@ -4,6 +4,7 @@ import {
   canDeleteParticipant,
   DEFAULT_SETTINGS,
   defaultState,
+  dropLeftHandle,
   loadState,
   normalizeWins,
   recordWin,
@@ -285,6 +286,19 @@ describe("loadState — preference mode fields", () => {
     const opened = { id: "s2", adminToken: "t2", closedAt: null };
     saveState({ ...other, session: opened });
     saveLeftHandle(left);
+    expect(loadState().session).toEqual(opened);
+  });
+
+  it("drops a left handle once it is deleted, and only that one", () => {
+    const left = { id: "s1", adminToken: "t1", closedAt: null, deleteOnly: true as const };
+    const stored = { ...defaultState(), participants: [p("late")], session: left };
+    saveState(stored);
+    dropLeftHandle(left);
+    expect(loadState()).toEqual({ ...stored, session: null });
+
+    const opened = { id: "s2", adminToken: "t2", closedAt: null };
+    saveState({ ...stored, session: opened });
+    dropLeftHandle(left);
     expect(loadState().session).toEqual(opened);
   });
 

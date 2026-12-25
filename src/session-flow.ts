@@ -43,8 +43,13 @@ export async function attemptStep(
 export interface OpenHooks {
   /** Resolves once no draw is running (at once when none is). */
   settled: () => Promise<void>;
-  /** The handle is in `state.session`: persist it now, a reload would lose the token. */
-  hold: () => void;
+  /**
+   * The handle is in `state.session`: store it now, a reload would lose the token. A
+   * delete-only one is the orphan of a round that is gone.
+   */
+  hold: (session: SessionRef) => void;
+  /** The server deleted this held orphan: drop it from storage. */
+  release: (orphan: SessionRef) => void;
 }
 
 export type OpenOutcome =
@@ -57,8 +62,9 @@ export type OpenOutcome =
 /**
  * Open a session for `payload` and make it the current one. Nothing is applied when the
  * round it was opened for is gone: the server roster or prizes would match nothing
- * locally and every prize would silently fall back. The orphan session is then deleted;
- * a delete that fails throws, see {@link eraseSession}.
+ * locally and every prize would silently fall back. The orphan session is then deleted,
+ * and its handle is kept as a delete-only one until that has worked; a delete that fails
+ * throws, see {@link eraseSession}.
  *
  * During a draw only the handle is stored; clearing the picks changes the pool, and
  * deleting an orphan is a request, so both wait until the draw has settled.
@@ -67,7 +73,7 @@ export async function openRound(
   state: AppState,
   fetchFn: FetchLike,
   payload: SessionPayload,
-  { settled, hold }: OpenHooks,
+  { settled, hold, release }: OpenHooks,
 ): Promise<OpenOutcome> {
   const { records } = state;
   const lost = (): Exclude<OpenOutcome, "opened"> | null => {
@@ -79,14 +85,15 @@ export async function openRound(
 
   const { sessionId, adminToken } = await openSession(fetchFn, payload);
   const outcome = lost();
-  if (outcome === null) {
-    state.session = { id: sessionId, adminToken, closedAt: null };
-    hold();
-  }
+  const session: SessionRef = { id: sessionId, adminToken, closedAt: null };
+  if (outcome !== null) session.deleteOnly = true;
+  state.session = session;
+  hold(session);
   await settled();
   if (outcome !== null) {
-    const orphan: SessionRef = { id: sessionId, adminToken, closedAt: null };
-    await eraseSession(state, fetchFn, orphan);
+    await eraseSession(state, fetchFn, session);
+    if (state.session === session) state.session = null;
+    release(session);
     return outcome;
   }
   // Picks from any earlier round belong to that round's session, not this one.
@@ -139,8 +146,8 @@ export async function pullRound(
 
 /**
  * Delete the session on the server. Nothing there expires, and the handle holds the only
- * token. When the request fails and no handle is in the state (a reset or restore dropped
- * it, or an open never stored it), it comes back as a delete-only one.
+ * token. When the request fails and a reset or restore dropped the handle meanwhile, it
+ * comes back as a delete-only one.
  */
 async function eraseSession(
   state: AppState,
