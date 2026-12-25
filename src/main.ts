@@ -77,7 +77,9 @@ import {
   canDeleteParticipant,
   clampSpinMs,
   DEFAULT_SETTINGS,
+  dropDeletedSession,
   dropHandle,
+  forgetDeleted,
   hasDisplacedSession,
   loadState,
   makeParticipant,
@@ -188,7 +190,9 @@ const els = {
 let picksExpired = false;
 
 function persist(): boolean {
-  return saveState(picksExpired ? { ...state, picks: {} } : state);
+  const saved = saveState(picksExpired ? { ...state, picks: {} } : state);
+  letGoOfDeleted();
+  return saved;
 }
 
 /** Trigger a file download in the browser without any server round-trip. */
@@ -1017,11 +1021,26 @@ async function runSessionStep(step: () => Promise<void>) {
   renderSession();
   const failure = await attemptStep(state, step);
   sessionBusy = false;
+  // A failure on a session that another tab deleted meanwhile needs no action.
+  if (letGoOfDeleted()) return;
   if (failure !== null) els.sessionMsg.textContent = failure;
   // A failed delete left a handle that is not saved yet.
   if (state.session?.deleteOnly && state.session !== before) saveLeftHandle(state.session);
   offerLeftHandle();
   renderSession();
+}
+
+/**
+ * Stop showing a session that another tab deleted on the server. A running step finishes
+ * first: it still writes to its handle and words its own outcome.
+ */
+function letGoOfDeleted(): boolean {
+  if (sessionBusy || !dropDeletedSession(state)) return false;
+  els.sessionMsg.textContent =
+    "다른 탭에서 이 세션을 서버에서 삭제했습니다. 이미 가져온 선택 결과는 그대로 남습니다.";
+  offerLeftHandle();
+  renderSession();
+  return true;
 }
 
 /**
@@ -1352,7 +1371,7 @@ els.sessionOpen.addEventListener("click", () => {
         persist();
         renderSession();
       },
-      release: dropHandle,
+      release: forgetDeleted,
     });
     picksExpired = false;
     if (outcome !== "opened") {
@@ -1391,14 +1410,15 @@ els.sessionDelete.addEventListener("click", async () => {
   if (!(await confirmModal(`서버에서 세션과 명단 이름을 삭제할까요?${warn} (되돌릴 수 없음)`))) {
     return;
   }
+  if (state.session !== s) return; // another tab deleted it while the prompt was open
   void runSessionStep(async () => {
     const outcome = await deleteRound(state, fetchApi, s, spinLocked);
     if (outcome === "draw-locked") {
       els.sessionMsg.textContent = "추첨 중에는 삭제할 수 없습니다. 멈춘 뒤 다시 삭제하세요.";
       return;
     }
-    // Dropped before the save, which would keep a stored handle this tab no longer holds.
-    dropHandle(s);
+    // Before the save, which would keep a stored handle this tab no longer holds.
+    forgetDeleted(s);
     if (outcome === "stale") return;
     // A delete-only handle is not part of this round, so there is no round change to save.
     if (!s.deleteOnly) persist();
@@ -1595,6 +1615,9 @@ window.addEventListener("resize", () => {
   wheel.render();
   renderLadder();
 });
+
+// Another tab may have deleted the session shown here; this event fires only in other tabs.
+window.addEventListener("storage", letGoOfDeleted);
 
 // Toggling the OS setting mid-session must start/stop the drift without a reload.
 motion.subscribe(refreshIdle);

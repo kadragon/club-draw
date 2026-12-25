@@ -26,6 +26,8 @@ const KEY = "club-draw:v1";
  * ({@link saveLeftHandle}).
  */
 const HANDLE_PREFIX = "club-draw:left:";
+/** One empty mark per session that the server deleted, see {@link forgetDeleted}. */
+const DELETED_PREFIX = "club-draw:deleted:";
 
 /**
  * Spin duration bounds (ms) — the single source for the clamp in {@link loadState},
@@ -197,7 +199,7 @@ function readState(): AppState {
       settings,
       records,
       picks: readPicks(data.picks),
-      session: readSession(data.session),
+      session: liveSession(readSession(data.session)),
     };
   } catch {
     return base;
@@ -213,15 +215,17 @@ function clampInt(v: number, lo: number, hi: number, fallback: number): number {
  * Save the whole state of this tab; false when it could not be stored. Every tab overwrites
  * the same entry, so a session handle, the only copy of its operator token, also gets a key
  * of its own: this tab's one, and one that is found in the entry. A handle that is meant to
- * go is dropped with {@link dropHandle} before the save.
+ * go is dropped with {@link dropHandle} before the save, and one whose session the server
+ * deleted is never stored.
  */
 export function saveState(state: AppState): boolean {
   try {
     const stored = readState();
     // One try for all writes: when a handle has no room, the entry must not be overwritten.
     if (stored.session && stored.session.id !== state.session?.id) writeRound(stored);
-    writeRound(state);
-    localStorage.setItem(KEY, JSON.stringify(state));
+    const current = { ...state, session: liveSession(state.session) };
+    writeRound(current);
+    localStorage.setItem(KEY, JSON.stringify(current));
     return true;
   } catch {
     // storage full / unavailable — non-fatal for an in-memory session.
@@ -253,15 +257,16 @@ function writeRound({ session, participants, prizes, picks }: AppState): void {
 /** Save a handle that is kept only to delete its session, without touching {@link KEY}. */
 export function saveLeftHandle(session: SessionRef): void {
   try {
-    writeHandle(session);
+    if (liveSession(session)) writeHandle(session);
   } catch {
     // storage full / unavailable — the handle stays in memory, see saveState.
   }
 }
 
 /**
- * Forget a handle: the server deleted its session, or the operator dropped it. The roster
- * entry is written only when it holds this handle too; another tab's session stays there.
+ * Forget a handle that the operator dropped with a reset or restore. The roster entry is
+ * written only when it holds this handle too; another tab's session stays there. A tab that
+ * still runs this session stores it again; for a deleted one see {@link forgetDeleted}.
  */
 export function dropHandle(session: SessionRef): void {
   try {
@@ -274,6 +279,40 @@ export function dropHandle(session: SessionRef): void {
   }
 }
 
+/**
+ * Forget a handle whose session the server deleted, in every tab: the mark makes each older
+ * copy, in the memory of another tab or stored by it, count as no session. Marks stay, since
+ * no tab can tell when the last copy is gone; ids are never reused.
+ */
+export function forgetDeleted(session: SessionRef): void {
+  dropHandle(session); // first: it frees the room for the mark
+  try {
+    localStorage.setItem(DELETED_PREFIX + session.id, "");
+  } catch {
+    // storage unavailable — another tab can still delete its copy, the server answers 404.
+  }
+}
+
+/** The handle, or null when the server deleted its session. */
+function liveSession(session: SessionRef | null): SessionRef | null {
+  if (!session) return null;
+  return localStorage.getItem(DELETED_PREFIX + session.id) === null ? session : null;
+}
+
+/**
+ * Free the session slot when another tab deleted this session; true when it did. Pulled
+ * picks stay, as after a delete in this tab.
+ */
+export function dropDeletedSession(state: AppState): boolean {
+  try {
+    if (!state.session || liveSession(state.session)) return false;
+  } catch {
+    return false; // storage unavailable — no other tab to hear from.
+  }
+  state.session = null;
+  return true;
+}
+
 function storedHandles(): StoredHandle[] {
   const handles: StoredHandle[] = [];
   try {
@@ -281,7 +320,7 @@ function storedHandles(): StoredHandle[] {
       const key = localStorage.key(i);
       if (!key?.startsWith(HANDLE_PREFIX)) continue;
       const data = JSON.parse(localStorage.getItem(key) ?? "null") as StoredHandle | null;
-      const session = readSession(data);
+      const session = liveSession(readSession(data));
       if (!session) continue;
       handles.push({ ...data, ...session });
     }
