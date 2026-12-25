@@ -175,7 +175,7 @@ export interface SpinOptions {
 }
 
 export interface WheelHandle {
-  setWheel(wheel: Wheel | null): void;
+  setWheel(wheel: Wheel | null, colors: ReadonlyMap<string, number>): void;
   render(): void;
   /** Animate from the current rotation to `targetRotation` over `durationMs`. */
   spinTo(targetRotation: number, durationMs: number, opts?: SpinOptions): void;
@@ -209,6 +209,7 @@ export interface WheelHandle {
 export function createWheel(canvas: HTMLCanvasElement): WheelHandle {
   const ctx = canvas.getContext("2d")!;
   let wheel: Wheel | null = null;
+  let colorOf: ReadonlyMap<string, number> = new Map();
   let rotation = 0;
   let rafId = 0;
   let spinning = false;
@@ -292,15 +293,6 @@ export function createWheel(canvas: HTMLCanvasElement): WheelHandle {
       ctx.fillText("참가자를 추가하세요", cx, cy);
       drawHub(cx, cy);
       return;
-    }
-
-    // Color is keyed to the PARTICIPANT (input order → palette slot), so each person
-    // has one recognizable wedge color. Consecutive wedges get strongly contrasting
-    // hues (golden-angle palette); two people only share a color past 30 of them.
-    // Built first so both the ghost pass and the main draw can share it.
-    const colorOf = new Map<string, number>();
-    for (const w of wheel.wedges) {
-      if (!colorOf.has(w.participant.id)) colorOf.set(w.participant.id, colorOf.size);
     }
 
     // ── Ghost motion trails ────────────────────────────────────────────────────
@@ -544,7 +536,8 @@ export function createWheel(canvas: HTMLCanvasElement): WheelHandle {
   }
 
   return {
-    setWheel(w) {
+    setWheel(w, colors) {
+      colorOf = colors;
       wheel = w;
       if (!w || w.wedges.length === 0) stopIdle(); // nothing to drift
       render();

@@ -277,7 +277,10 @@ const currentBaseSlots = (): number => effectiveBaseSlots(state.participants);
 
 function rebuildWheel() {
   const cands = poolFor(currentPrize()).candidates;
-  wheel.setWheel(cands.length ? buildWheel(cands, currentBaseSlots()) : null);
+  wheel.setWheel(
+    cands.length ? buildWheel(cands, currentBaseSlots()) : null,
+    rosterColors(state.participants),
+  );
   refreshIdle();
 }
 
