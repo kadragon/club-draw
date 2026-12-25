@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDialog } from "../src/dialog.js";
+import { createDialog, trapTab } from "../src/dialog.js";
 
 /** Runs in the `node` environment: just the element parts the module uses. */
 function page() {
@@ -58,5 +58,49 @@ describe("createDialog", () => {
     const { dialog, focused } = page();
     dialog.close();
     expect(focused()).toBe("");
+  });
+});
+
+describe("trapTab", () => {
+  function tab(target: "first" | "last" | "body" | "scroll", shiftKey = false, single = false) {
+    let focused = "";
+    const first = {
+      focus: () => {
+        focused = "first";
+      },
+    };
+    const last = {
+      focus: () => {
+        focused = "last";
+      },
+    };
+    const overlay = {
+      contains: (node: unknown) => node !== "body",
+      querySelectorAll: () => (single ? [first] : [first, last]),
+    };
+    const event = {
+      target: target === "first" ? first : target === "last" ? last : target,
+      shiftKey,
+      preventDefault: () => {
+        focused = "prevented";
+      },
+    };
+    trapTab(event as unknown as KeyboardEvent, overlay as unknown as HTMLElement);
+    return focused;
+  }
+  it("wraps in both directions, including a single button", () => {
+    expect(tab("first", true)).toBe("last");
+    expect(tab("last")).toBe("first");
+    expect(tab("first", false, true)).toBe("first");
+    expect(tab("first", true, true)).toBe("first");
+  });
+  it("recovers focus lost after clicking text", () => {
+    expect(tab("body")).toBe("first");
+    expect(tab("body", true)).toBe("last");
+  });
+  it("keeps native navigation through scrollable results", () => {
+    expect(tab("first")).toBe("");
+    expect(tab("last", true)).toBe("");
+    expect(tab("scroll")).toBe("");
   });
 });

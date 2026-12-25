@@ -35,3 +35,15 @@ export function createDialog(
     close,
   };
 }
+
+/** Wrap only at the boundaries so native Tab can reach scrollable result lists. */
+export function trapTab(event: KeyboardEvent, overlay: HTMLElement): void {
+  const buttons = overlay.querySelectorAll("button");
+  const first = buttons[0]!;
+  const last = buttons[buttons.length - 1]!;
+  // Clicking static text can leave focus on the document body.
+  if (overlay.contains(event.target as Node) && event.target !== (event.shiftKey ? first : last))
+    return;
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus();
+}

@@ -11,7 +11,7 @@ import {
   recordsToCSV,
   splitDuplicateRows,
 } from "./csv.js";
-import { createDialog } from "./dialog.js";
+import { createDialog, trapTab } from "./dialog.js";
 import {
   buildWheel,
   type CandidatePool,
@@ -69,6 +69,7 @@ import {
   closeRound,
   confirmDiscard,
   deleteRound,
+  displacedNotice,
   openRound,
   pullRound,
 } from "./session-flow.js";
@@ -82,7 +83,6 @@ import {
   dropDeletedSession,
   dropHandle,
   forgetDeleted,
-  hasDisplacedSession,
   loadState,
   makeParticipant,
   makePrize,
@@ -180,6 +180,7 @@ const els = {
   sessionClose: $("session-close") as HTMLButtonElement,
   sessionPull: $("session-pull") as HTMLButtonElement,
   sessionDelete: $("session-delete") as HTMLButtonElement,
+  waiting: $("session-waiting"),
   sessionMsg: $("session-msg"),
 };
 
@@ -946,6 +947,8 @@ function openLadderResult(run: LadderRun) {
       return tr;
     }),
   );
+  fairnessDialog.close();
+  resultDialog.close();
   ladderResultDialog.open();
 }
 
@@ -964,7 +967,10 @@ const fetchApi = (url: string, init?: RequestInit) => fetch(url, init);
  */
 function renderSession() {
   const s = state.session;
-  els.sessionCard.hidden = state.settings.mode !== "preference" && !s && !hasDisplacedSession();
+  const notice = displacedNotice(state);
+  if (els.waiting.textContent !== notice) els.waiting.textContent = notice;
+  els.waiting.hidden = !notice;
+  els.sessionCard.hidden = state.settings.mode !== "preference" && !s && !notice;
   els.sessionNew.hidden = !!s || state.settings.mode !== "preference";
   els.sessionLive.hidden = !s;
   els.sessionOpen.disabled = sessionBusy;
@@ -1028,17 +1034,8 @@ function letGoOfDeleted(): boolean {
 function offerLeftHandle() {
   if (sessionBusy || state.session) return;
   state.session = nextLeftHandle();
-  // A session that another tab may still be running is only announced, not taken over.
-  const notice = state.session
-    ? NAMES_LEFT_NOTICE
-    : hasDisplacedSession()
-      ? `다른 탭에서 연 세션이 남아 있습니다. ${
-          Object.keys(state.picks).length > 0
-            ? "이번 추첨을 마치고 세션 초기화를 한 뒤 새로고침하면"
-            : "새로고침하면"
-        } 여기에 나타납니다.`
-      : "";
-  els.sessionMsg.textContent = `${els.sessionMsg.textContent} ${notice}`.trim();
+  if (state.session)
+    els.sessionMsg.textContent = `${els.sessionMsg.textContent} ${NAMES_LEFT_NOTICE}`.trim();
 }
 
 /**
@@ -1171,6 +1168,8 @@ function onWin(winnerId: string, prizeId: string) {
 
   els.winnerName.textContent = winner.name;
   els.winnerPrize.textContent = prize.name;
+  fairnessDialog.close();
+  resultDialog.close();
   els.overlay.hidden = false;
   els.winnerNext.focus(); // move focus into the modal for keyboard users
 
@@ -1444,6 +1443,15 @@ els.enterStage.addEventListener("click", enterStage);
 els.exitStage.addEventListener("click", exitStage);
 els.fairnessBtn.addEventListener("click", fairnessDialog.open);
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Tab" && els.confirmOverlay.hidden) {
+    const visible = [
+      els.fairnessOverlay,
+      els.ladderResultOverlay,
+      els.resultOverlay,
+      els.overlay,
+    ].find((overlay) => !overlay.hidden);
+    if (visible) trapTab(e, visible);
+  }
   if (e.key !== "Escape") return;
   if (!els.confirmOverlay.hidden) {
     els.confirmCancel.click();
@@ -1563,7 +1571,10 @@ window.addEventListener("resize", () => {
 });
 
 // Another tab may have deleted the session shown here; this event fires only in other tabs.
-window.addEventListener("storage", letGoOfDeleted);
+window.addEventListener("storage", () => {
+  if (!state.session) renderSession();
+  else letGoOfDeleted();
+});
 
 // Toggling the OS setting mid-session must start/stop the drift without a reload.
 motion.subscribe(refreshIdle);

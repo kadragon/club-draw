@@ -15,8 +15,18 @@ import {
   sessionDiscardWarning,
   sessionErrorMessage,
 } from "./session.js";
-import { type AppState, sharesId } from "./state.js";
+import { type AppState, hasDisplacedSession, sharesId } from "./state.js";
 import type { SessionRef } from "./types.js";
+
+/** Recompute the waiting notice without taking over another tab's session. */
+export function displacedNotice(state: AppState): string {
+  if (state.session || !hasDisplacedSession()) return "";
+  const action =
+    Object.keys(state.picks).length > 0
+      ? "이번 추첨을 마치고 세션 초기화를 한 뒤 새로고침하면"
+      : "새로고침하면";
+  return `다른 탭에서 연 세션이 남아 있습니다. ${action} 여기에 나타납니다.`;
+}
 
 /**
  * Run one operator step and return the text to show when it fails, null otherwise. An error

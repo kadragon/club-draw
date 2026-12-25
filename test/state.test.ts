@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { displacedNotice } from "../src/session-flow.js";
 import {
   type AppState,
   applyBackupData,
@@ -363,6 +364,16 @@ describe("two tabs — a session token stored by another tab", () => {
   });
   const tokens = () => [...store.values()].join("\n");
 
+  it("clears the waiting notice when another tab deletes its session", () => {
+    saveState(round({ session: opened }));
+    saveState(round({ picks: { z1: ["a"] } }));
+    const tab = loadState();
+    expect(displacedNotice(tab)).toContain("세션 초기화");
+    forgetDeleted(opened);
+    expect(displacedNotice(tab)).toBe("");
+    expect(tab.picks).toEqual({ z1: ["a"] });
+  });
+
   it("survives an ordinary edit, and stays usable after a reload", () => {
     const tabA = round();
     saveState(round({ session: opened }));
@@ -412,6 +423,27 @@ describe("two tabs — a session token stored by another tab", () => {
     saveState(tabA);
     expect(loadState().session).toEqual({ ...opened, deleteOnly: true });
   });
+
+  it.each([false, true])(
+    "preserves the original handle across another roster's save (deleteOnly=%s)",
+    (left) => {
+      const session = left
+        ? { ...opened, deleteOnly: true as const }
+        : { ...opened, closedAt: "2026-09-16T00:00:00.000Z" };
+      const picks: AppState["picks"] = left ? {} : { z1: ["a"] };
+      saveState(round({ session, picks }));
+      saveState(round({ participants: [p("b")] }));
+      const tabB = loadState();
+      expect(tabB.session).toEqual({ ...session, deleteOnly: true });
+      const key = "club-draw:left:s2";
+      const original = store.get(key);
+      tabB.settings.mode = "preference";
+      expect(saveState(tabB)).toBe(true);
+      if (!left) expect(store.get(key)).toBe(original);
+      saveState(round());
+      expect(loadState()).toEqual(round({ session, picks }));
+    },
+  );
 
   it("survives the delete of this tab's own session", () => {
     const tabA = round({ session: own });
