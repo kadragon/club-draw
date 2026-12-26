@@ -136,6 +136,8 @@ async function getSession(env: Env, id: string): Promise<Response> {
       "SELECT prize_id AS id, name FROM session_prize WHERE session_id = ?1 ORDER BY ord",
     ).bind(id),
   ]);
+  // Every session starts with prizes. Only deletion can remove them between reads.
+  if (prizes!.results.length === 0) return fail(404, "not-found");
   return json(200, {
     closed: session.closed_at !== null,
     participants: participants!.results,
@@ -259,6 +261,8 @@ async function snapshot(request: Request, env: Env, id: string): Promise<Respons
        WHERE pick.session_id = ?1 ORDER BY sp.rowid`,
     ).bind(id),
   ]);
+  // Deletion after authorization must not overwrite offline picks with an empty snapshot.
+  if (prizes!.results.length === 0) return fail(404, "not-found");
   const map: Record<string, string[]> = {};
   for (const r of prizes!.results as { prize_id: string }[]) map[r.prize_id] = [];
   for (const r of picks!.results as { prize_id: string; participant_id: string }[]) {
