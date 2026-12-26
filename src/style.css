@@ -155,9 +155,11 @@ body {
 }
 .panel-center {
   align-items: center;
-  justify-content: center;
+  /* Center when possible. On short screens, keep both ends in scroll range. */
+  justify-content: safe center;
   gap: clamp(12px, 2vh, 24px);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 /* ── Cards ─────────────────────────────────────────────────────────────── */
@@ -1145,7 +1147,7 @@ body.stage-mode .wheel-wrap {
    scales it up and lifts the gate once a prize + candidates are available. */
 /* Height-bound like the wheel so title, ladder and controls fit one screen. */
 body.stage-mode .ladder-stage {
-  width: min(96vw, 1600px);
+  width: min(100%, 1600px);
 }
 body.stage-mode .ladder {
   height: min(52vh, 820px);
