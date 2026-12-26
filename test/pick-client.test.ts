@@ -87,12 +87,37 @@ describe("participant edit token storage", () => {
 
   it("reports when the device cannot save an accepted submission", () => {
     vi.stubGlobal("localStorage", {
+      getItem: () => null,
       setItem() {
         throw new DOMException("Storage full", "QuotaExceededError");
       },
     });
 
     expect(saveClaim("s", "p1", { claimToken: "ta", prizeIds: ["a"] })).toBe(false);
+  });
+
+  it("reloads the last edit across legacy and current tabs for each participant", () => {
+    const original = { claimToken: "ta", prizeIds: ["x"] };
+    const other = { claimToken: "tb", prizeIds: ["x"] };
+    const legacy = { p1: original, p2: other };
+    const store = new Map([[claimKey("s"), JSON.stringify(legacy)]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+
+    const current = { ...original, prizeIds: ["y"] };
+    const currentOther = { ...other, prizeIds: ["y"] };
+    saveClaim("s", "p1", current);
+    saveClaim("s", "p2", currentOther);
+
+    // The pre-deployment tab writes back its entire stale roster on an edit.
+    const last = { ...original, prizeIds: ["z"] };
+    store.set(claimKey("s"), JSON.stringify({ ...legacy, p1: last }));
+    expect(loadClaims("s", ROSTER)).toEqual({ p1: last, p2: currentOther });
+
+    saveClaim("s", "p1", current);
+    expect(loadClaims("s", ROSTER)).toEqual({ p1: current, p2: currentOther });
   });
 
   it("keeps each submission and gives edits precedence over legacy picks in its session", () => {

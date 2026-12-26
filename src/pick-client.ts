@@ -55,7 +55,7 @@ export function claimKey(sessionId: string): string {
 }
 
 /** Parse the stored claims, dropping anything malformed rather than failing the page. */
-export function readClaims(raw: string | null): Claims {
+export function readClaims(raw: string | null, legacy?: Claims): Claims {
   let parsed: unknown;
   try {
     parsed = raw === null ? null : JSON.parse(raw);
@@ -65,8 +65,18 @@ export function readClaims(raw: string | null): Claims {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
   const out: Claims = {};
   for (const [participantId, v] of Object.entries(parsed)) {
-    const c = v as Partial<Claim> | null;
+    const c = v as (Partial<Claim> & { legacyPrizeIds?: unknown }) | null;
     if (typeof c?.claimToken !== "string" || c.claimToken === "") continue;
+    // An old tab rewrites the whole session. Only a change to this participant's
+    // picks since our save supersedes the participant key.
+    const prior = legacy?.[participantId];
+    if (
+      prior?.claimToken === c.claimToken &&
+      Array.isArray(c.legacyPrizeIds) &&
+      JSON.stringify(c.legacyPrizeIds) !== JSON.stringify(prior.prizeIds)
+    ) {
+      continue;
+    }
     const prizeIds = Array.isArray(c.prizeIds)
       ? c.prizeIds.filter((id): id is string => typeof id === "string")
       : [];
@@ -91,7 +101,7 @@ export function loadClaims(sessionId: string, participants: readonly Entry[]): C
     for (const { id } of participants) {
       const raw = localStorage.getItem(participantKey(sessionId, id));
       if (!raw) continue;
-      const claim = readClaims(raw)[id];
+      const claim = readClaims(raw, claims)[id];
       if (claim) claims[id] = claim;
     }
   } catch {
@@ -102,9 +112,10 @@ export function loadClaims(sessionId: string, participants: readonly Entry[]): C
 
 export function saveClaim(sessionId: string, participantId: string, claim: Claim): boolean {
   try {
+    const legacy = readClaims(localStorage.getItem(claimKey(sessionId)))[participantId];
     localStorage.setItem(
       participantKey(sessionId, participantId),
-      JSON.stringify({ [participantId]: claim }),
+      JSON.stringify({ [participantId]: { ...claim, legacyPrizeIds: legacy?.prizeIds } }),
     );
     return true;
   } catch {
