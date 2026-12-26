@@ -677,7 +677,7 @@ function syncLadderControls() {
     els.progress.textContent = `참가자 ${run.players.length}명 · 상품 ${run.prizes.length}개${blanks ? ` · 꽝 ${blanks}칸` : ""}`;
   } else {
     els.currentPrize.textContent =
-      prizes.length === 0 && state.prizes.length > 0 ? "추첨 완료 🎉" : "사다리 추첨";
+      state.prizes.length > 0 && !currentPrize() ? "추첨 완료 🎉" : "사다리 추첨";
     els.progress.textContent = "";
   }
 
