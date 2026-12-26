@@ -36,13 +36,13 @@ bun install        # 의존 패키지 설치
 bun run dev        # Vite 개발 서버 실행
 bun run lint       # Biome으로 코드와 서식 검사
 bun run test       # Vitest 테스트 실행
-bun run build      # tsc --noEmit으로 타입 검사 후 Vite로 dist/에 빌드
+bun run build      # 타입 검사 후 cf build로 Worker와 정적 파일 빌드
 ```
 
 ## 배포 (Cloudflare Workers Static Assets)
 
-[Worker](worker/index.ts)가 [Cloudflare 설정](wrangler.jsonc)의 D1 바인딩 `DB`로 `/api/*` 요청을 처리합니다.
-Cloudflare는 `dist/`의 정적 파일을 제공합니다. 로컬에서 선호 접수를 시험하려면 먼저
+[Worker](worker/index.ts)가 [Cloudflare 설정](cloudflare.config.ts)의 D1 바인딩 `DB`로 `/api/*` 요청을 처리합니다.
+Cloudflare는 Vite가 빌드한 정적 파일을 제공합니다. 로컬에서 선호 접수를 시험하려면 먼저
 [운영 안내서](docs/runbook.md#d1-마이그레이션)에 따라 로컬 D1에 마이그레이션을 적용하세요.
 
 ```bash

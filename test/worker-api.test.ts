@@ -22,7 +22,7 @@ let proxy: Awaited<ReturnType<typeof getPlatformProxy>>;
 let env: Env;
 
 beforeAll(async () => {
-  proxy = await getPlatformProxy({ configPath: "wrangler.jsonc", persist: false });
+  proxy = await getPlatformProxy({ configPath: "test/wrangler.jsonc", persist: false });
   env = {
     DB: (proxy.env as unknown as Env).DB,
     ASSETS: { fetch: async () => new Response("asset", { status: 200 }) },

@@ -9,3 +9,9 @@ cache
 .agents/
 .harness-curator-state.json
 screenshot-*.png
+
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+.cloudflare/
