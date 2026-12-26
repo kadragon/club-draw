@@ -158,6 +158,7 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
     participantId?: unknown;
     prizeIds?: unknown;
     claimToken?: unknown;
+    claimStorage?: unknown;
   } | null;
   const participantId = body?.participantId;
   const session = await env.DB.prepare(
@@ -185,12 +186,15 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
   const supplied = typeof body?.claimToken === "string" && body.claimToken !== "";
   const claimToken = supplied ? (body!.claimToken as string) : newToken();
   const claimHash = await sha256Hex(claimToken);
+  // Old tabs write a session-wide cache that cannot update a participant key.
+  // Upgrade on the first individual save and never let a legacy write replace it.
+  const storedHash = body?.claimStorage === "participant" ? `participant:${claimHash}` : claimHash;
   const open = "EXISTS (SELECT 1 FROM session WHERE id = ?1 AND closed_at IS NULL)";
 
   const [, inserted] = await env.DB.batch([
     env.DB.prepare(
-      `DELETE FROM pick WHERE session_id = ?1 AND participant_id = ?2 AND claim_hash = ?3 AND ${open}`,
-    ).bind(id, participantId, claimHash),
+      `DELETE FROM pick WHERE session_id = ?1 AND participant_id = ?2 AND claim_hash IN (?3, ?4) AND ${open}`,
+    ).bind(id, participantId, claimHash, storedHash),
     env.DB.prepare(
       `INSERT INTO pick (session_id, participant_id, prize_id, claim_hash, at)
        SELECT ?1, ?2, value, ?3, ?4 FROM json_each(?5)
@@ -199,7 +203,7 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
     ).bind(
       id,
       participantId,
-      claimHash,
+      storedHash,
       new Date().toISOString(),
       JSON.stringify(normalized.prizeIds),
     ),

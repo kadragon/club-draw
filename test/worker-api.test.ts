@@ -325,6 +325,37 @@ describe("operator client round-trip", () => {
 });
 
 describe("participant client round-trip", () => {
+  it("rejects old-tab overwrites only after that participant switches to individual storage", async () => {
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const { sessionId, adminToken } = await openSession();
+    const legacy = async (participantId: string) => {
+      const first = await pick(sessionId, { participantId, prizeIds: ["a"] });
+      const { claimToken } = (await first.json()) as { claimToken: string };
+      return { participantId, claimToken };
+    };
+    const alice = await legacy("p1");
+    const bob = await legacy("p2");
+    expect((await pick(sessionId, { ...alice, prizeIds: ["b"] })).status).toBe(200);
+
+    const edit = await clientSubmit(fetchApi, sessionId, { ...alice, prizeIds: ["c"] });
+    expect(edit.claimToken).toBe(alice.claimToken);
+    for (const prize of ["b", "d"]) {
+      const stale = await pick(sessionId, { ...alice, prizeIds: [prize] });
+      expect(stale.status).toBe(403);
+      expect(await stale.json()).toEqual({ error: "bad-claim" });
+    }
+    expect((await pick(sessionId, { ...bob, prizeIds: ["d"] })).status).toBe(200);
+
+    await clientClose(fetchApi, sessionId, adminToken);
+    expect((await clientPull(fetchApi, sessionId, adminToken)).picks).toEqual({
+      a: [],
+      b: [],
+      c: ["p1"],
+      d: ["p2"],
+    });
+  });
+
   it("loads, submits, edits with the claim token, and is refused after close", async () => {
     const fetchApi = (url: string, init?: RequestInit) =>
       worker.fetch(new Request(`http://local${url}`, init), env);
