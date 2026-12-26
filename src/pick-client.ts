@@ -40,7 +40,7 @@ export function searchRoster(roster: readonly Entry[], query: string, limit = 20
   return out;
 }
 
-/** localStorage key for one session's claims. */
+/** Legacy localStorage key for all claims in one session. */
 export function claimKey(sessionId: string): string {
   return `club-draw:pick:${sessionId}`;
 }
@@ -68,6 +68,38 @@ export function readClaims(raw: string | null): Claims {
 
 export function withClaim(claims: Claims, participantId: string, claim: Claim): Claims {
   return { ...claims, [participantId]: claim };
+}
+
+// Separate keys prevent tabs with stale copies of the session from overwriting each other.
+function participantKey(sessionId: string, participantId: string): string {
+  return `club-draw:claim:${JSON.stringify([sessionId, participantId])}`;
+}
+
+export function loadClaims(sessionId: string, participants: readonly Entry[]): Claims {
+  let claims: Claims = {};
+  try {
+    claims = readClaims(localStorage.getItem(claimKey(sessionId)));
+    for (const { id } of participants) {
+      const raw = localStorage.getItem(participantKey(sessionId, id));
+      if (!raw) continue;
+      const claim = readClaims(raw)[id];
+      if (claim) claims[id] = claim;
+    }
+  } catch {
+    // Storage blocked. Keep any claims already read.
+  }
+  return claims;
+}
+
+export function saveClaim(sessionId: string, participantId: string, claim: Claim): void {
+  try {
+    localStorage.setItem(
+      participantKey(sessionId, participantId),
+      JSON.stringify({ [participantId]: claim }),
+    );
+  } catch {
+    // The submission succeeded. In-memory editing still works until reload.
+  }
 }
 
 const isEntries = (v: unknown): v is Entry[] =>

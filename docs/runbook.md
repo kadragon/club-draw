@@ -37,7 +37,7 @@ bunx wrangler d1 migrations apply club-draw-db --remote   # `bun run deploy`가 
 1. 운영자 SPA에서 추첨 방식 **선호**로 전환 → 서버 저장 고지 확인 → 세션 개설.
    화면의 운영자 토큰을 **복사해 보관**(토큰은 이 브라우저 localStorage에만 있음).
 2. QR(`/pick?s={id}`)을 스크린·인쇄물로 배포. 참가자는 명부에서 본인 선택 → 최대 3개 제출.
-   같은 기기에서는 마감 전까지 수정 가능(claim 토큰 `club-draw:pick:{id}`).
+   같은 기기에서는 마감 전까지 수정 가능(claim 토큰 `club-draw:claim:["sessionId","participantId"]`, legacy fallback `club-draw:pick:{sessionId}`).
 3. **마감** → 자동으로 스냅샷 pull. pull 실패 시 "선택 결과 가져오기"로 재시도. 이후 추첨은 오프라인.
 4. 행사 후 **서버에서 세션 삭제**(되돌릴 수 없음) → 명단·선택 행 삭제. 이후 `GET /api/session/:id`가 404를 돌려주고 `/pick?s=` 페이지(200)는 오류 문구를 띄운다. 로컬 picks는 남는다.
 5. 세션 초기화·백업 복원은 로컬 `state.session`(운영자 토큰)을 비운다 → 서버 세션이 열려 있거나

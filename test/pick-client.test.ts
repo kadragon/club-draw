@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   claimKey,
   fetchPickSession,
+  loadClaims,
   pickErrorMessage,
   readClaims,
+  saveClaim,
   searchRoster,
   submitPicks,
   withClaim,
@@ -65,6 +67,29 @@ describe("claim storage", () => {
     const next = withClaim(claims, "p2", { claimToken: "t2", prizeIds: ["b"] });
     expect(next).toEqual({ ...claims, p2: { claimToken: "t2", prizeIds: ["b"] } });
     expect(claims).toEqual({ p1: { claimToken: "t1", prizeIds: ["a"] } });
+  });
+});
+
+describe("participant edit tokens across tabs", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps each submission and gives edits precedence over legacy picks in its session", () => {
+    const a = { claimToken: "ta", prizeIds: ["a"] };
+    const b = { claimToken: "tb", prizeIds: ["b"] };
+    const edited = { ...a, prizeIds: ["c"] };
+    const legacy = JSON.stringify({ p1: a });
+    const store = new Map([["club-draw:pick:s", legacy]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+
+    expect(loadClaims("s", ROSTER)).toEqual({ p1: a });
+    saveClaim("s", "p1", edited);
+    saveClaim("s", "p2", b);
+    expect(loadClaims("s", ROSTER)).toEqual({ p1: edited, p2: b });
+    expect(loadClaims("other", ROSTER)).toEqual({});
+    expect(store.get(claimKey("s"))).toBe(legacy);
   });
 });
 
