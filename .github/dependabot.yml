@@ -7,6 +7,10 @@ updates:
     groups:
       all-deps:
         patterns: ["*"]
+      security-updates:
+        applies-to: security-updates
+        patterns:
+          - "*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -14,3 +18,7 @@ updates:
     groups:
       ci:
         patterns: ["*"]
+      security-updates:
+        applies-to: security-updates
+        patterns:
+          - "*"
