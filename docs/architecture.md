@@ -1,8 +1,8 @@
 # Architecture — club-draw
 
 Vanilla TS SPA. 추첨 결과를 **먼저 결정**하고 원판은 연출만. 빌드 후 Cloudflare Worker
-(`worker/index.ts`)가 `/api/*`만 처리하고 나머지 경로는 assets 레이어가 `dist/`를 SPA로
-서빙(`wrangler.jsonc`의 `run_worker_first: ["/api/*"]`).
+(`worker/index.ts`)가 `/api/*`만 처리하고 나머지 경로는 Cloudflare가 빌드된 정적 파일을 SPA로
+서빙(`cloudflare.config.ts`의 `runWorkerFirst: ["/api/*"]`).
 
 진입점은 셋이다.
 

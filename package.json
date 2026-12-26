@@ -1,11 +1,11 @@
 {
   "name": "club-draw",
-  "version": "1.23.68",
+  "version": "1.23.69",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && cf build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -13,11 +13,13 @@
     "lint": "biome check",
     "lint:fix": "biome check --write",
     "format": "biome format --write",
-    "deploy": "bun run build && wrangler d1 migrations apply club-draw-db --remote && wrangler deploy",
-    "cf:dev": "bun run build && wrangler dev"
+    "deploy": "bun run build && cf d1 migrations apply 6df08702-1d10-4848-9de3-a5b85942afd9 --dir migrations && cf deploy --prebuilt",
+    "cf:dev": "bun run build && cf dev -- preview --port 8787"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
+    "@cloudflare/vite-plugin": "^2.0.0",
+    "cf": "1.4.0",
     "typescript": "^7",
     "vite": "^8",
     "vitest": "^5.1.2",

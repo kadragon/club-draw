@@ -46,7 +46,7 @@ bun run lint       # biome check (lint+format) — 필수: 통과해야 커밋
 bun run lint:fix   # biome 자동 수정(safe+unsafe)
 bun run test       # 필수: 통과해야 커밋 (bun test 아님 — 내장 러너로 새서 vitest 무시)
 bun run build      # tsc --noEmit + vite build
-bun run cf:dev     # wrangler dev 로컬 확인
+bun run cf:dev     # cf dev로 빌드 결과 확인
 ```
 
 > 정적 분석 = Biome(`biome.json`). recommended 규칙 + 포맷. `noNonNullAssertion` off(DOM `!` 관용),
@@ -64,7 +64,7 @@ bun run cf:dev     # wrangler dev 로컬 확인
   맨 `Uint32Array`는 `<ArrayBufferLike>`로 추론돼 `crypto.getRandomValues`에 할당 불가.
 - **vitest 설정**: `vite.config.ts`의 `test` 키는 `defineConfig`를 `vitest/config`에서 임포트(아닌 `vite`).
 - **CSP/_headers**: 외부 CDN(폰트 등) 추가 시 `public/_headers` CSP allowlist도 갱신.
-  `wrangler dev`가 로컬서 `_headers`를 적용 → 배포 전 `curl -sI`로 CSP 헤더 + 브라우저 콘솔(위반 0) 검증.
+  `bun run cf:dev`가 로컬서 `_headers`를 적용 → 배포 전 `curl -sI`로 CSP 헤더 + 브라우저 콘솔(위반 0) 검증.
 
 ## Token Economy
 

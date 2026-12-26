@@ -11,22 +11,25 @@ bun run lint       # biome check (lint+format 검사) — 커밋 전 필수
 bun run lint:fix   # biome check --write (safe+unsafe 수정 적용)
 bun run format     # biome format --write (포맷만)
 bun run typecheck  # tsc --noEmit
-bun run build      # tsc --noEmit + vite build → dist/
-bun run cf:dev     # build + wrangler dev (로컬서 _headers/CSP·Worker·로컬 D1 적용)
-bun run deploy     # build + D1 migrations apply --remote + wrangler deploy
+bun run build      # tsc --noEmit + cf build → .cloudflare/output/v1/
+bun run cf:dev     # 빌드 후 cf dev로 미리 보기 (포트 8787, _headers와 로컬 D1 적용)
+bun run deploy     # 빌드 → 원격 D1 마이그레이션 → cf deploy --prebuilt
 ```
 
 ## D1 마이그레이션
 
-스키마는 `migrations/NNNN_*.sql`(`wrangler.jsonc`의 `migrations_dir`). DB 이름 `club-draw-db`.
+`cloudflare.config.ts`의 `DB`는 `club-draw-db`에 연결됩니다. 저장소에 버전을 고정한 `cf`는
+데이터베이스 ID를 받습니다. **`--local`을 생략하면 원격 DB에 접근합니다.** 로컬 데이터는
+`.cloudflare/state/`에 저장되므로 처음 실행할 때 마이그레이션을 적용하세요.
 
 ```bash
-bunx wrangler d1 migrations list  club-draw-db --local    # 미적용 목록(로컬)
-bunx wrangler d1 migrations apply club-draw-db --local    # cf:dev 전에 1회
-bunx wrangler d1 migrations list  club-draw-db --remote   # 배포 전 원격 확인
-bunx wrangler d1 migrations apply club-draw-db --remote   # `bun run deploy`가 자동 실행(미적용분만)
+DB_ID=6df08702-1d10-4848-9de3-a5b85942afd9
+bun run cf d1 migrations list "$DB_ID" --dir migrations --local   # 로컬 미적용 목록
+bun run cf d1 migrations apply "$DB_ID" --dir migrations --local  # 로컬에 적용
+bun run cf d1 migrations list "$DB_ID" --dir migrations           # 원격 미적용 목록
 ```
 
+- `migrations/NNNN_*.sql`을 순서대로 적용하며 이력은 기존 `d1_migrations` 테이블에 남습니다.
 - 적용된 마이그레이션 파일은 **수정 금지** — 변경은 새 번호 파일로.
 - `test/worker-api.test.ts`는 `0001_init.sql`만 `?raw`로 읽어 인메모리 D1에 적용한다.
   마이그레이션을 추가하면 테스트 `beforeAll`에도 같은 파일을 넣을 것(안 넣으면 테스트는
@@ -71,7 +74,9 @@ bunx wrangler d1 migrations apply club-draw-db --remote   # `bun run deploy`가 
 3. `bun run build` 성공(타입 에러 0).
 4. 각도 규약/스핀 건드렸으면 브라우저서 실제 스핀 → "포인터 아래 이름 == 표시 당첨자"
    (개발 빌드 `window.__cd` 시드, prod strip).
-5. `bun run deploy`는 build → `migrations apply --remote` → `wrangler deploy` 순서라 마이그레이션이 Worker보다 먼저 적용된다. `wrangler deploy`를 직접 쓰지 말 것(스키마 없이 배포돼 `/api/*` 500이 난다).
+5. Workers Builds의 `main` 빌드 명령은 `bun run build`, 배포 명령은 `bun run deploy`로 설정한다.
+   배포 스크립트가 빌드 후 원격 D1에 미적용분을 먼저 반영하고 성공하면 `cf deploy --prebuilt`를 실행한다.
+   배포 없이 빌드 결과와 바인딩만 확인하려면 `bun run build` 후 `bun run cf deploy --prebuilt --dry-run`을 실행한다.
 6. Worker/세션 흐름 건드렸으면 `bun run cf:dev`에서 두 번째 브라우저 프로필로 개설→제출→마감·pull→
    네트워크 끊고 추첨 끝까지 한 바퀴.
 7. CSP 건드렸으면 `bun run cf:dev` 후 `curl -sI http://localhost:8787` 로 CSP 헤더 +
@@ -84,7 +89,7 @@ bunx wrangler d1 migrations apply club-draw-db --remote   # `bun run deploy`가 
 | `crypto.getRandomValues` 타입 에러 | 주입 타입을 `Uint32Array<ArrayBuffer>`로(맨 `Uint32Array` 금지). AGENTS.md Gotchas. |
 | vitest `test` 키 무시됨 | `vite.config.ts`가 `defineConfig`를 `vitest/config`에서 임포트해야 함. |
 | 폰트/외부 CDN 차단 | `public/_headers` CSP allowlist 갱신. |
-| `/api/*` 500 `no such table` | D1 마이그레이션 미적용 → 위 `migrations apply`(`--local`/`--remote`). |
+| `/api/*` 500 `no such table` | D1 마이그레이션 미적용 → 로컬은 위 `--local` 명령, 원격은 `bun run deploy` 순서 확인. |
 | 마감·pull·삭제 401 | 운영자 토큰 불일치/분실(초기화·복원·다른 브라우저). UI에 토큰 입력란이 없어 복구 불가 — 보관한 토큰으로 `curl -X POST …/api/session/:id/close`, `curl …/snapshot`, `curl -X DELETE …/api/session/:id`에 `-H 'Authorization: Bearer <token>'`. |
 | pull 409 `session-open` | 아직 마감 전. 마감 먼저. |
 | 참가자 제출 409 `already-submitted` / 403 `bad-claim` | 다른 기기(또는 저장소 삭제)에서 이미 제출됨 — claim 토큰은 기기별. |

@@ -1,0 +1,5 @@
+{
+  // Only getPlatformProxy reads this in-memory D1 fixture.
+  "compatibility_date": "2026-01-01",
+  "d1_databases": [{ "binding": "DB", "database_name": "club-draw-test", "database_id": "local" }]
+}
