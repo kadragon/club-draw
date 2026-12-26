@@ -2,11 +2,11 @@ import "./style.css";
 import type { Entry } from "./entries.js";
 import {
   type Claims,
-  claimKey,
   fetchPickSession,
+  loadClaims,
   type PickSession,
   pickErrorMessage,
-  readClaims,
+  saveClaim,
   searchRoster,
   submitPicks,
   withClaim,
@@ -50,22 +50,6 @@ let claims: Claims = {};
 let me: Entry | null = null;
 let selected: string[] = [];
 let busy = false;
-
-function loadClaims(): Claims {
-  try {
-    return readClaims(localStorage.getItem(claimKey(sessionId)));
-  } catch {
-    return {};
-  }
-}
-
-function saveClaims(): void {
-  try {
-    localStorage.setItem(claimKey(sessionId), JSON.stringify(claims));
-  } catch {
-    // Storage blocked (private mode): the submission still landed; only editing is lost.
-  }
-}
 
 function renderResults(): void {
   if (!session) return;
@@ -184,8 +168,9 @@ async function submit(): Promise<void> {
       prizeIds,
       ...(claimToken ? { claimToken } : {}),
     });
-    claims = withClaim(claims, who.id, { claimToken: res.claimToken, prizeIds });
-    saveClaims();
+    const claim = { claimToken: res.claimToken, prizeIds };
+    claims = withClaim(claims, who.id, claim);
+    saveClaim(sessionId, who.id, claim);
     el.msg.textContent = claimToken
       ? "수정했습니다. 마감 전까지 다시 바꿀 수 있습니다."
       : "제출했습니다. 마감 전까지 이 기기에서 수정할 수 있습니다.";
@@ -203,13 +188,13 @@ async function boot(): Promise<void> {
     el.status.textContent = "잘못된 링크입니다. 운영자가 보여 준 QR을 다시 찍어 주세요.";
     return;
   }
-  claims = loadClaims();
   try {
     session = await fetchPickSession(fetchApi, sessionId);
   } catch (err) {
     el.status.textContent = pickErrorMessage(err);
     return;
   }
+  claims = loadClaims(sessionId, session.participants);
   el.status.hidden = true;
   if (session.closed) {
     showClosed();
