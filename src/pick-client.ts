@@ -100,14 +100,16 @@ export function loadClaims(sessionId: string, participants: readonly Entry[]): C
   return claims;
 }
 
-export function saveClaim(sessionId: string, participantId: string, claim: Claim): void {
+export function saveClaim(sessionId: string, participantId: string, claim: Claim): boolean {
   try {
     localStorage.setItem(
       participantKey(sessionId, participantId),
       JSON.stringify({ [participantId]: claim }),
     );
+    return true;
   } catch {
     // The submission succeeded. In-memory editing still works until reload.
+    return false;
   }
 }
 
