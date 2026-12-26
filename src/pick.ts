@@ -77,28 +77,16 @@ function renderResults(): void {
   el.resultsHint.textContent = blank ? "이름 일부를 입력하세요." : "일치하는 이름이 없습니다.";
 }
 
-function renderForm(): void {
-  if (!session || !me) return;
-  const readOnly = session.closed;
-  const claim = claims[me.id];
-  el.name.textContent = me.name;
-  el.change.hidden = readOnly;
-  // Switching participant mid-submit would land the response message on the wrong name.
-  el.change.disabled = busy;
-  el.count.textContent = readOnly
-    ? `선택 ${selected.length}개`
-    : `${selected.length} / ${MAX_PICKS}개 선택 · 최대 ${MAX_PICKS}개`;
-
-  const full = selected.length >= MAX_PICKS;
+// Build the list once so toggling a prize keeps keyboard focus on its checkbox.
+function buildPrizeList(prizes: readonly Entry[]): void {
   el.prizes.replaceChildren(
-    ...session.prizes.map((z) => {
+    ...prizes.map((z) => {
       const li = document.createElement("li");
       const label = document.createElement("label");
       label.className = "list-item pick-prize";
       const box = document.createElement("input");
       box.type = "checkbox";
-      box.checked = selected.includes(z.id);
-      box.disabled = readOnly || busy || (full && !box.checked);
+      box.value = z.id;
       box.addEventListener("change", () => {
         selected = box.checked ? [...selected, z.id] : selected.filter((id) => id !== z.id);
         el.msg.textContent = "";
@@ -112,6 +100,25 @@ function renderForm(): void {
       return li;
     }),
   );
+}
+
+function renderForm(): void {
+  if (!session || !me) return;
+  const readOnly = session.closed;
+  const claim = claims[me.id];
+  el.name.textContent = me.name;
+  el.change.hidden = readOnly;
+  // Switching participant mid-submit would land the response message on the wrong name.
+  el.change.disabled = busy;
+  el.count.textContent = readOnly
+    ? `선택 ${selected.length}개`
+    : `${selected.length} / ${MAX_PICKS}개 선택 · 최대 ${MAX_PICKS}개`;
+
+  const full = selected.length >= MAX_PICKS;
+  for (const box of el.prizes.querySelectorAll("input")) {
+    box.checked = selected.includes(box.value);
+    box.disabled = readOnly || busy || (full && !box.checked);
+  }
 
   el.submit.hidden = readOnly;
   el.submit.disabled = busy || selected.length === 0;
@@ -194,6 +201,7 @@ async function boot(): Promise<void> {
     el.status.textContent = pickErrorMessage(err);
     return;
   }
+  buildPrizeList(session.prizes);
   claims = loadClaims(sessionId, session.participants);
   el.status.hidden = true;
   if (session.closed) {
