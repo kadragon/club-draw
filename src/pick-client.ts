@@ -32,10 +32,19 @@ export function searchRoster(roster: readonly Entry[], query: string, limit = 20
   const q = squash(query);
   if (q === "") return [];
   const out: Entry[] = [];
+  // Keep roster order, displacing the last partial match only for a later full name.
+  const partials: number[] = [];
   for (const entry of roster) {
-    if (!squash(entry.name).includes(q)) continue;
+    const name = squash(entry.name);
+    if (!name.includes(q)) continue;
+    if (out.length >= limit) {
+      if (name !== q) continue;
+      const last = partials.pop();
+      if (last === undefined) break;
+      out.splice(last, 1);
+    }
+    if (name !== q) partials.push(out.length);
     out.push(entry);
-    if (out.length >= limit) break;
   }
   return out;
 }
