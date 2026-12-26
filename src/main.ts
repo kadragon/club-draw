@@ -62,6 +62,7 @@ import {
   rungAt,
 } from "./ladder-view.js";
 import { createMotionPreference } from "./motion.js";
+import { MAX_PICKS } from "./picks.js";
 import { drawQr } from "./qr.js";
 import { buildSessionPayload, NAMES_LEFT_NOTICE, pickUrl } from "./session.js";
 import {
@@ -1610,5 +1611,6 @@ if (import.meta.env.DEV) {
 }
 
 // ── Boot ────────────────────────────────────────────────────────────────────
+$("session-pick-limit").textContent = String(MAX_PICKS);
 offerLeftHandle(); // a waiting session of another tab is announced
 renderAll();
