@@ -254,13 +254,25 @@ function writeHandle(handle: StoredHandle): void {
   localStorage.setItem(HANDLE_PREFIX + handle.id, JSON.stringify(handle));
 }
 
-function writeRound({ session, participants, prizes, picks }: AppState): void {
-  if (!session) return;
+// Both callers pass detached copies. A stale tab can save settings after another tab
+// closed this session or pulled its immutable snapshot. Keep that progress in both
+// storage entries without changing the pool of a draw underway in the saving tab.
+function writeRound(round: AppState): void {
+  const { participants, prizes } = round;
+  if (!round.session) return;
+  const { session } = round;
+  if (!session.deleteOnly && Object.keys(round.picks).length === 0) {
+    const saved = readHandle(HANDLE_PREFIX + session.id);
+    if (saved?.id === session.id && saved.closedAt !== null && !saved.deleteOnly) {
+      round.session = { ...session, closedAt: saved.closedAt };
+      round.picks = readPicks(saved.picks);
+    }
+  }
   writeHandle({
-    ...session,
+    ...round.session,
     participantIds: participants.map((p) => p.id),
     prizeIds: prizes.map((z) => z.id),
-    picks,
+    picks: round.picks,
   });
 }
 
@@ -326,16 +338,27 @@ export function dropDeletedSession(state: AppState): boolean {
 // A restriction for this roster only. Never serialize this view in either storage entry.
 const borrowed = new WeakSet<SessionRef>();
 
+function readHandle(key: string): StoredHandle | null {
+  const raw = localStorage.getItem(key);
+  if (!raw) return null;
+  let data: StoredHandle | null;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const session = liveSession(readSession(data));
+  return session ? { ...data, ...session } : null;
+}
+
 function storedHandles(): StoredHandle[] {
   const handles: StoredHandle[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (!key?.startsWith(HANDLE_PREFIX)) continue;
-      const data = JSON.parse(localStorage.getItem(key) ?? "null") as StoredHandle | null;
-      const session = liveSession(readSession(data));
-      if (!session) continue;
-      handles.push({ ...data, ...session });
+      const handle = readHandle(key);
+      if (handle) handles.push(handle);
     }
   } catch {
     // storage unavailable — no handle to offer.

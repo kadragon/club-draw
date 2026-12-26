@@ -392,6 +392,37 @@ describe("two tabs — a session token stored by another tab", () => {
     expect(loadState().session).toEqual(opened);
   });
 
+  it.each(["open", "closed", "displaced"])(
+    "keeps the closed snapshot when a stale tab saves settings (%s)",
+    (phase) => {
+      const session = { ...opened, closedAt: "2026-09-16T00:00:00.000Z" };
+      const picks = { z1: ["a"] };
+      const participants = [p("a"), p("b")];
+      saveState(round({ participants, session: phase === "closed" ? session : opened }));
+      const stale = loadState();
+      saveState(round({ participants, session, picks }));
+      if (phase === "displaced") saveState(round({ session: own }));
+
+      stale.settings.sound = false;
+      expect(saveState(stale)).toBe(true);
+      expect(stale.picks).toEqual({});
+      expect(loadState()).toEqual({ ...stale, session, picks });
+
+      // A later save without a session recovers the snapshot from its own key.
+      saveState(round({ participants }));
+      expect(loadState()).toMatchObject({ session, picks });
+    },
+  );
+
+  it("keeps the closed status before the first successful pull", () => {
+    saveState(round({ session: opened }));
+    const stale = loadState();
+    const closed = { ...opened, closedAt: "2026-09-16T00:00:00.000Z" };
+    saveState(round({ session: closed }));
+    saveState(stale);
+    expect(loadState().session).toEqual(closed);
+  });
+
   it("keeps the last stored version when two sessions displace each other", () => {
     const closed = { ...opened, closedAt: "2026-09-16T00:00:00.000Z" };
     saveState(round({ session: opened }));
