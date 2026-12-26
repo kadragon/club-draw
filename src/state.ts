@@ -159,6 +159,11 @@ export function loadState(): AppState {
   return state;
 }
 
+// Deletion removes the token, but the offline snapshot still belongs to one session.
+// Key it by the live pool: reset, restore and a new session all replace that object.
+// A stale tab can then save the snapshot without changing an ongoing draw.
+const offline = new WeakMap<PicksMap, { id: string; picks: PicksMap }>();
+
 function readState(): AppState {
   const base = defaultState();
   try {
@@ -198,12 +203,16 @@ function readState(): AppState {
         }))
       : [];
 
+    const picks = readPicks(data.picks);
+    if (typeof data.offlineSessionId === "string") {
+      offline.set(picks, { id: data.offlineSessionId, picks });
+    }
     return {
       participants,
       prizes,
       settings,
       records,
-      picks: readPicks(data.picks),
+      picks,
       session: liveSession(readSession(data.session)),
     };
   } catch {
@@ -235,12 +244,35 @@ export function saveState(state: AppState): boolean {
     };
     if (picksExpired) current.picks = {};
     writeRound(current);
-    localStorage.setItem(KEY, JSON.stringify(current));
+    if (!current.session && state.session && !state.session.deleteOnly) {
+      // A save can beat the storage event announcing another tab's deletion.
+      rememberOffline(current.picks, state.session.id, stored);
+    }
+    const snapshot = offlineSnapshot(current, stored);
+    if (snapshot) current.picks = snapshot.picks;
+    localStorage.setItem(KEY, JSON.stringify({ ...current, offlineSessionId: snapshot?.id }));
     return true;
   } catch {
     // storage full / unavailable — non-fatal for an in-memory session.
     return false;
   }
+}
+
+// A pool recovered from another tab is only a fallback. Once that roster has
+// moved on, keep its new offline snapshot (if any), or leave the pool empty so
+// loadState can adopt the new session. An unrelated roster can displace this
+// entry without ending our round.
+function offlineSnapshot(current: AppState, stored: AppState) {
+  const snapshot = offline.get(current.picks);
+  if (!snapshot || snapshot.picks === current.picks) return snapshot;
+  const previous = offline.get(stored.picks);
+  if (previous?.id === snapshot.id) return snapshot;
+  const players = current.participants.map((p) => p.id);
+  const prizes = current.prizes.map((z) => z.id);
+  if (!sharesId(players, stored.participants) || !sharesId(prizes, stored.prizes)) return snapshot;
+  if (previous) offline.set(current.picks, previous);
+  else offline.delete(current.picks);
+  return previous;
 }
 
 /** A handle under its own key, with what is needed to show it beside a roster again. */
@@ -295,7 +327,8 @@ export function dropHandle(session: SessionRef): void {
     localStorage.removeItem(HANDLE_PREFIX + session.id);
     const stored = readState();
     if (stored.session?.id !== session.id) return;
-    localStorage.setItem(KEY, JSON.stringify({ ...stored, session: null }));
+    const offlineSessionId = stored.session.deleteOnly ? offline.get(stored.picks)?.id : session.id;
+    localStorage.setItem(KEY, JSON.stringify({ ...stored, session: null, offlineSessionId }));
   } catch {
     // storage unavailable — nothing was stored either.
   }
@@ -331,8 +364,34 @@ export function dropDeletedSession(state: AppState): boolean {
   } catch {
     return false; // storage unavailable — no other tab to hear from.
   }
-  state.session = null;
+  detachDeletedSession(state, state.session);
   return true;
+}
+
+// The deleting tab can still read the per-session key. Other tabs see only
+// the detached snapshot in the roster entry, possibly for a different session.
+function rememberOffline(picks: PicksMap, id: string, stored?: AppState): void {
+  if (offline.has(picks)) return;
+  const snapshot = { id, picks };
+  offline.set(picks, snapshot);
+  if (Object.keys(picks).length > 0) return;
+  try {
+    const saved = readHandle(HANDLE_PREFIX + id);
+    if (saved?.id === id && !saved.deleteOnly) {
+      snapshot.picks = readPicks(saved.picks);
+      return;
+    }
+    const previous = offline.get((stored ?? readState()).picks);
+    if (previous?.id === id) snapshot.picks = previous.picks;
+  } catch {
+    // Storage unavailable: keep the tab's own pool.
+  }
+}
+
+/** Drop the token without replacing the pool used by a running draw. */
+export function detachDeletedSession(state: AppState, session: SessionRef): void {
+  if (!session.deleteOnly) rememberOffline(state.picks, session.id);
+  state.session = null;
 }
 
 // A restriction for this roster only. Never serialize this view in either storage entry.

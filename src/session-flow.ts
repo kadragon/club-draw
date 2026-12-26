@@ -15,7 +15,7 @@ import {
   sessionDiscardWarning,
   sessionErrorMessage,
 } from "./session.js";
-import { type AppState, hasDisplacedSession, sharesId } from "./state.js";
+import { type AppState, detachDeletedSession, hasDisplacedSession, sharesId } from "./state.js";
 import type { SessionRef } from "./types.js";
 
 /** Recompute the waiting notice without taking over another tab's session. */
@@ -186,7 +186,7 @@ export async function deleteRound(
   if (drawLocked()) return "draw-locked";
   await eraseSession(state, fetchFn, session);
   if (state.session !== session) return "stale";
-  state.session = null;
+  detachDeletedSession(state, session);
   return "deleted";
 }
 

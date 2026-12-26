@@ -91,6 +91,11 @@ worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker�
 내려놓는다. 초기화·복원은 표시를 남기지 않으므로 다른 탭이 진행 중인 세션은 그대로다. 명단과 추첨 기록은 탭 사이에
 맞추지 않는다(마지막 저장이 남는다).
 
+After deletion, `club-draw:v1` pairs the offline picks with `offlineSessionId` so a stale tab
+can preserve the matching snapshot without keeping an admin token. A running draw keeps its
+current pool. Reload to use the saved snapshot. Reset, restore and opening a new session
+replace the pool and discard its association.
+
 ## 핵심 불변식
 
 추첨↔연출 각도 규약과 모드 불변식은 **AGENTS.md "Golden Principles"가 단일 출처**. 여기서

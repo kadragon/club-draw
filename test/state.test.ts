@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { displacedNotice } from "../src/session-flow.js";
+import { deleteRound, displacedNotice } from "../src/session-flow.js";
 import {
   type AppState,
   applyBackupData,
@@ -550,6 +550,86 @@ describe("two tabs — a session that the other tab deletes on the server", () =
     session: { ...shared },
   });
   const tokens = () => [...store.values()].join("\n");
+
+  it.each(["deleting", "notified", "saving first", "displaced", "later edit"])(
+    "keeps the pulled offline snapshot on reload with a stale tab (%s)",
+    async (phase) => {
+      const stale = { ...tab(), picks: {} };
+      const fresh = tab();
+      fresh.session!.closedAt = "2026-12-26";
+      saveState(fresh);
+      if (phase === "displaced") saveState(defaultState());
+      const deleting = phase === "deleting" || phase === "displaced" ? stale : fresh;
+      const session = deleting.session!;
+      await deleteRound(
+        deleting,
+        async () => Response.json({ deleted: true }),
+        session,
+        () => false,
+      );
+      forgetDeleted(session);
+      saveState(deleting);
+      if (phase === "notified" || phase === "later edit") dropDeletedSession(stale);
+      if (phase === "later edit") saveState(defaultState());
+      stale.settings.sound = false;
+      saveState(stale);
+      expect(stale.picks).toEqual({});
+      expect(tokens()).not.toContain("t1");
+      expect(loadState()).toMatchObject({
+        picks: { z1: ["a"] },
+        settings: { sound: false },
+        session: null,
+      });
+
+      resetSessionState(stale);
+      saveState(stale);
+      expect(loadState().picks).toEqual({});
+    },
+  );
+
+  it.each(["reset", "new session", "new offline session"])(
+    "does not revive cached picks after another tab moves on (%s)",
+    (phase) => {
+      const stale = { ...tab(), picks: {} };
+      const fresh = tab();
+      fresh.session!.closedAt = "2026-12-26";
+      saveState(fresh);
+      forgetDeleted(shared);
+      dropDeletedSession(stale);
+      dropDeletedSession(fresh);
+      saveState(fresh);
+      if (phase === "reset") {
+        resetSessionState(fresh);
+      } else {
+        fresh.session = { id: "s2", adminToken: "t2", closedAt: "2026-12-27" };
+        fresh.picks = { z1: ["b"] };
+      }
+      saveState(fresh);
+      if (phase === "new offline session") {
+        forgetDeleted(fresh.session!);
+        dropDeletedSession(fresh);
+        saveState(fresh);
+      }
+      for (const sound of [false, true]) {
+        stale.settings.sound = sound;
+        saveState(stale);
+        expect(loadState().picks).toEqual(fresh.picks);
+        expect(loadState().session).toEqual(fresh.session);
+      }
+      expect(stale.picks).toEqual({});
+    },
+  );
+
+  it("does not copy another deleted session's snapshot from the same roster", () => {
+    const stale = { ...tab(), picks: {} };
+    forgetDeleted(shared);
+    const other = { id: "s2", adminToken: "t2", closedAt: "2026-12-26" };
+    saveState({ ...tab(), session: other });
+    forgetDeleted(other);
+    dropDeletedSession(stale);
+    saveState(stale);
+    expect(loadState().picks).toEqual({});
+  });
 
   it("is not stored again by a save, and the tab lets go of it but keeps its picks", () => {
     const tabB = tab();
