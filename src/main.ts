@@ -458,7 +458,7 @@ function syncControls() {
     els.modeBadge.hidden = false;
     els.modeBadge.classList.toggle("is-fallback", pool.fellBack);
     els.modeBadge.textContent = pool.fellBack
-      ? "선호 모드 · 고른 사람이 없어 미당첨자 전원으로 추첨"
+      ? "선호 모드 · 남은 후보 중 이 상품을 고른 사람이 없어 미당첨자 전원으로 추첨"
       : "선호 모드 · 이 상품을 고른 사람만";
   }
 
