@@ -110,6 +110,9 @@ export function renderParticipantList(
   onDelete: (participant: Participant) => void,
   editor?: WinsEditor,
 ): void {
+  // Removing a focused editor can fire blur synchronously and save a discarded draft.
+  const previous = el.querySelector<HTMLInputElement>(".li-wins-input");
+  if (previous) previous.onblur = null;
   el.replaceChildren();
   let focusTarget: HTMLInputElement | null = null;
   for (const p of participants) {
