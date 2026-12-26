@@ -162,7 +162,8 @@ export function loadState(): AppState {
 // Deletion removes the token, but the offline snapshot still belongs to one session.
 // Key it by the live pool: reset, restore and a new session all replace that object.
 // A stale tab can then save the snapshot without changing an ongoing draw.
-const offline = new WeakMap<PicksMap, { id: string; picks: PicksMap }>();
+// null marks a stale pool whose fallback expired before the next snapshot was available.
+const offline = new WeakMap<PicksMap, { id: string; picks: PicksMap } | null>();
 
 function readState(): AppState {
   const base = defaultState();
@@ -264,14 +265,13 @@ export function saveState(state: AppState): boolean {
 // entry without ending our round.
 function offlineSnapshot(current: AppState, stored: AppState) {
   const snapshot = offline.get(current.picks);
-  if (!snapshot || snapshot.picks === current.picks) return snapshot;
+  if (snapshot === undefined || snapshot?.picks === current.picks) return snapshot;
   const previous = offline.get(stored.picks);
-  if (previous?.id === snapshot.id) return snapshot;
+  if (previous?.id === snapshot?.id) return snapshot;
   const players = current.participants.map((p) => p.id);
   const prizes = current.prizes.map((z) => z.id);
   if (!sharesId(players, stored.participants) || !sharesId(prizes, stored.prizes)) return snapshot;
-  if (previous) offline.set(current.picks, previous);
-  else offline.delete(current.picks);
+  offline.set(current.picks, previous ?? null);
   return previous;
 }
 

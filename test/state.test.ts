@@ -620,6 +620,50 @@ describe("two tabs — a session that the other tab deletes on the server", () =
     },
   );
 
+  it.each(["between rounds", "while open"])(
+    "keeps the next offline round after a stale settings save %s",
+    (phase) => {
+      const fresh = tab();
+      fresh.participants.push(p("b"));
+      fresh.picks = {};
+      saveState(fresh);
+      const stale = loadState();
+      fresh.session!.closedAt = "2026-12-26";
+      fresh.picks = { z1: ["a"] };
+      saveState(fresh);
+      forgetDeleted(shared);
+      dropDeletedSession(fresh);
+      dropDeletedSession(stale);
+      saveState(fresh);
+
+      resetSessionState(fresh);
+      saveState(fresh);
+      const saveSettings = () => {
+        stale.settings.sound = false;
+        expect(saveState(stale)).toBe(true);
+        expect(loadState()).toMatchObject({ picks: {}, session: fresh.session });
+      };
+      if (phase === "between rounds") saveSettings();
+      fresh.session = { id: "s2", adminToken: "t2", closedAt: null };
+      saveState(fresh);
+      if (phase === "while open") saveSettings();
+
+      fresh.session.closedAt = "2026-12-27";
+      fresh.picks = { z1: ["b"] };
+      saveState(fresh);
+      forgetDeleted(fresh.session);
+      dropDeletedSession(fresh);
+      saveState(fresh);
+      expect(loadState().picks).toEqual({ z1: ["b"] });
+
+      stale.settings.sound = true;
+      expect(saveState(stale)).toBe(true);
+      expect(stale.picks).toEqual({});
+      expect(tokens()).not.toMatch(/t1|t2/);
+      expect(loadState()).toMatchObject({ picks: { z1: ["b"] }, session: null });
+    },
+  );
+
   it("does not copy another deleted session's snapshot from the same roster", () => {
     const stale = { ...tab(), picks: {} };
     forgetDeleted(shared);
