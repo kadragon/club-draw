@@ -82,8 +82,18 @@ describe("claim storage", () => {
   });
 });
 
-describe("participant edit tokens across tabs", () => {
+describe("participant edit token storage", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("reports when the device cannot save an accepted submission", () => {
+    vi.stubGlobal("localStorage", {
+      setItem() {
+        throw new DOMException("Storage full", "QuotaExceededError");
+      },
+    });
+
+    expect(saveClaim("s", "p1", { claimToken: "ta", prizeIds: ["a"] })).toBe(false);
+  });
 
   it("keeps each submission and gives edits precedence over legacy picks in its session", () => {
     const a = { claimToken: "ta", prizeIds: ["a"] };
@@ -97,7 +107,7 @@ describe("participant edit tokens across tabs", () => {
     });
 
     expect(loadClaims("s", ROSTER)).toEqual({ p1: a });
-    saveClaim("s", "p1", edited);
+    expect(saveClaim("s", "p1", edited)).toBe(true);
     saveClaim("s", "p2", b);
     expect(loadClaims("s", ROSTER)).toEqual({ p1: edited, p2: b });
     expect(loadClaims("other", ROSTER)).toEqual({});
