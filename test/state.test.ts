@@ -587,6 +587,39 @@ describe("two tabs — a session that the other tab deletes on the server", () =
     },
   );
 
+  it.each(["reset", "new session", "new offline session"])(
+    "does not revive cached picks after another tab moves on (%s)",
+    (phase) => {
+      const stale = { ...tab(), picks: {} };
+      const fresh = tab();
+      fresh.session!.closedAt = "2026-12-26";
+      saveState(fresh);
+      forgetDeleted(shared);
+      dropDeletedSession(stale);
+      dropDeletedSession(fresh);
+      saveState(fresh);
+      if (phase === "reset") {
+        resetSessionState(fresh);
+      } else {
+        fresh.session = { id: "s2", adminToken: "t2", closedAt: "2026-12-27" };
+        fresh.picks = { z1: ["b"] };
+      }
+      saveState(fresh);
+      if (phase === "new offline session") {
+        forgetDeleted(fresh.session!);
+        dropDeletedSession(fresh);
+        saveState(fresh);
+      }
+      for (const sound of [false, true]) {
+        stale.settings.sound = sound;
+        saveState(stale);
+        expect(loadState().picks).toEqual(fresh.picks);
+        expect(loadState().session).toEqual(fresh.session);
+      }
+      expect(stale.picks).toEqual({});
+    },
+  );
+
   it("does not copy another deleted session's snapshot from the same roster", () => {
     const stale = { ...tab(), picks: {} };
     forgetDeleted(shared);

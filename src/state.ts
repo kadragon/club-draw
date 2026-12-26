@@ -248,7 +248,7 @@ export function saveState(state: AppState): boolean {
       // A save can beat the storage event announcing another tab's deletion.
       rememberOffline(current.picks, state.session.id, stored);
     }
-    const snapshot = offline.get(current.picks);
+    const snapshot = offlineSnapshot(current, stored);
     if (snapshot) current.picks = snapshot.picks;
     localStorage.setItem(KEY, JSON.stringify({ ...current, offlineSessionId: snapshot?.id }));
     return true;
@@ -256,6 +256,23 @@ export function saveState(state: AppState): boolean {
     // storage full / unavailable — non-fatal for an in-memory session.
     return false;
   }
+}
+
+// A pool recovered from another tab is only a fallback. Once that roster has
+// moved on, keep its new offline snapshot (if any), or leave the pool empty so
+// loadState can adopt the new session. An unrelated roster can displace this
+// entry without ending our round.
+function offlineSnapshot(current: AppState, stored: AppState) {
+  const snapshot = offline.get(current.picks);
+  if (!snapshot || snapshot.picks === current.picks) return snapshot;
+  const previous = offline.get(stored.picks);
+  if (previous?.id === snapshot.id) return snapshot;
+  const players = current.participants.map((p) => p.id);
+  const prizes = current.prizes.map((z) => z.id);
+  if (!sharesId(players, stored.participants) || !sharesId(prizes, stored.prizes)) return snapshot;
+  if (previous) offline.set(current.picks, previous);
+  else offline.delete(current.picks);
+  return previous;
 }
 
 /** A handle under its own key, with what is needed to show it beside a roster again. */
