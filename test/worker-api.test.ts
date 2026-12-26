@@ -200,6 +200,8 @@ describe("operator endpoints", () => {
     const close = await call("POST", `/api/session/${sessionId}/close`, undefined, adminToken);
     const { closedAt } = (await close.json()) as { closedAt: string };
     expect(Number.isNaN(Date.parse(closedAt))).toBe(false);
+    const repeated = await call("POST", `/api/session/${sessionId}/close`, undefined, adminToken);
+    expect(await repeated.json()).toEqual({ closedAt });
 
     const res = await call("GET", `/api/session/${sessionId}/snapshot`, undefined, adminToken);
     expect(res.status).toBe(200);
@@ -212,34 +214,40 @@ describe("operator endpoints", () => {
 });
 
 describe("session deletion", () => {
-  it.each(["", "/snapshot"])(
-    "returns 404 when deletion overtakes GET /session/:id%s",
-    async (tail) => {
-      const { sessionId, adminToken } = await openSession();
-      const path = `/api/session/${sessionId}`;
+  it.each([
+    ["GET", ""],
+    ["GET", "/snapshot"],
+    ["PUT", "/pick"],
+    ["POST", "/close"],
+  ])("returns 404 when deletion overtakes %s /session/:id%s", async (method, tail) => {
+    const { sessionId, adminToken } = await openSession();
+    const path = `/api/session/${sessionId}`;
+    if (method === "GET") {
       await pick(sessionId, { participantId: "p1", prizeIds: ["a"] });
       await call("POST", `${path}/close`, undefined, adminToken);
+    }
 
-      // Let another operator delete the session after the first read, before the data batch.
-      const request = new Request(`http://local${path}${tail}`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      const response = await worker.fetch(request, {
-        ...env,
-        DB: {
-          prepare: (sql) => env.DB.prepare(sql),
-          async batch(statements) {
-            const deleted = await call("DELETE", path, undefined, adminToken);
-            expect(deleted.status).toBe(200);
-            return env.DB.batch(statements);
-          },
+    // Let another operator delete the session after validation, before the data batch.
+    const request = new Request(`http://local${path}${tail}`, {
+      method,
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: method === "PUT" ? JSON.stringify({ participantId: "p1", prizeIds: ["a"] }) : null,
+    });
+    const response = await worker.fetch(request, {
+      ...env,
+      DB: {
+        prepare: (sql) => env.DB.prepare(sql),
+        async batch(statements) {
+          const deleted = await call("DELETE", path, undefined, adminToken);
+          expect(deleted.status).toBe(200);
+          return env.DB.batch(statements);
         },
-      });
+      },
+    });
 
-      expect(response.status).toBe(404);
-      expect(await response.json()).toEqual({ error: "not-found" });
-    },
-  );
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "not-found" });
+  });
 
   async function rowCounts(sessionId: string): Promise<number[]> {
     const tables = ["session", "session_participant", "session_prize", "pick"];

@@ -19,7 +19,6 @@ export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   first<T>(): Promise<T | null>;
   all<T>(): Promise<D1Result<T>>;
-  run(): Promise<D1Result<unknown>>;
 }
 export interface D1Database {
   prepare(sql: string): D1PreparedStatement;
@@ -160,24 +159,22 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
     prizeIds?: unknown;
     claimToken?: unknown;
   } | null;
-  const session = await env.DB.prepare("SELECT closed_at FROM session WHERE id = ?1")
-    .bind(id)
-    .first<SessionRow>();
-  if (!session) return fail(404, "not-found");
-
   const participantId = body?.participantId;
-  const member =
-    typeof participantId === "string" &&
-    (await env.DB.prepare(
-      "SELECT 1 AS ok FROM session_participant WHERE session_id = ?1 AND participant_id = ?2",
-    )
-      .bind(id, participantId)
-      .first());
-  if (!member) return fail(400, "unknown-participant");
+  const session = await env.DB.prepare(
+    `SELECT EXISTS (
+       SELECT 1 FROM session_participant WHERE session_id = ?1 AND participant_id = ?2
+     ) AS member FROM session WHERE id = ?1`,
+  )
+    .bind(id, typeof participantId === "string" ? participantId : null)
+    .first<{ member: number }>();
+  if (!session) return fail(404, "not-found");
+  if (!session.member) return fail(400, "unknown-participant");
 
   const prizeRows = await env.DB.prepare("SELECT prize_id FROM session_prize WHERE session_id = ?1")
     .bind(id)
     .all<{ prize_id: string }>();
+  // Only deletion can empty a session's prize list after the membership check.
+  if (prizeRows.results.length === 0) return fail(404, "not-found");
   const normalized = normalizePicks(
     prizeRows.results.map((r) => r.prize_id),
     body?.prizeIds as string[],
@@ -212,7 +209,8 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
   const now = await env.DB.prepare("SELECT closed_at FROM session WHERE id = ?1")
     .bind(id)
     .first<SessionRow>();
-  if (now?.closed_at != null) return fail(409, "session-closed");
+  if (!now) return fail(404, "not-found");
+  if (now.closed_at !== null) return fail(409, "session-closed");
   return supplied ? fail(403, "bad-claim") : fail(409, "already-submitted");
 }
 
@@ -236,13 +234,17 @@ async function closeSession(request: Request, env: Env, id: string): Promise<Res
   if (session instanceof Response) return session;
   if (session.closed_at !== null) return json(200, { closedAt: session.closed_at });
   const closedAt = new Date().toISOString();
-  await env.DB.prepare("UPDATE session SET closed_at = ?2 WHERE id = ?1 AND closed_at IS NULL")
-    .bind(id, closedAt)
-    .run();
-  const row = await env.DB.prepare("SELECT closed_at FROM session WHERE id = ?1")
-    .bind(id)
-    .first<SessionRow>();
-  return json(200, { closedAt: row?.closed_at ?? closedAt });
+  // Read the winning close timestamp in the same transaction as the guarded update.
+  const [, result] = await env.DB.batch([
+    env.DB.prepare("UPDATE session SET closed_at = ?2 WHERE id = ?1 AND closed_at IS NULL").bind(
+      id,
+      closedAt,
+    ),
+    env.DB.prepare("SELECT closed_at FROM session WHERE id = ?1").bind(id),
+  ]);
+  const row = result!.results[0] as SessionRow | undefined;
+  if (!row) return fail(404, "not-found");
+  return json(200, { closedAt: row.closed_at });
 }
 
 /** Closed-only: the draw must read a selection set that can no longer change. */
