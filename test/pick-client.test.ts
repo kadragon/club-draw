@@ -30,6 +30,18 @@ describe("searchRoster", () => {
     expect(searchRoster(ROSTER, "HANA").map((p) => p.id)).toEqual(["p3"]);
   });
 
+  it("keeps a full name reachable after twenty partial matches", () => {
+    const partials = Array.from({ length: 20 }, (_, i) => ({ id: String(i), name: `Kim ${i}` }));
+    const exact = { id: "full", name: "Kim" };
+    expect(searchRoster([...partials, exact], " KIM ")).toEqual([...partials.slice(0, 19), exact]);
+  });
+
+  it("keeps earlier full matches and replaces only the last partial match", () => {
+    const names = ["김민수", "김민", "김민지", "김 민"];
+    const roster = names.map((name, i) => ({ id: String(i), name }));
+    expect(searchRoster(roster, "김민", 3).map((p) => p.id)).toEqual(["0", "1", "3"]);
+  });
+
   it("caps the result count", () => {
     const many = Array.from({ length: 30 }, (_, i) => ({ id: `x${i}`, name: `김${i}` }));
     expect(searchRoster(many, "김", 5)).toHaveLength(5);
