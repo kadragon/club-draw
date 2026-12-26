@@ -137,7 +137,7 @@ export async function submitPicks(
   const body = await request<{ claimToken?: unknown }>(fetchFn, sessionPath(id, "/pick"), {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(submission),
+    body: JSON.stringify({ ...submission, claimStorage: "participant" }),
   });
   if (typeof body.claimToken !== "string") throw new SessionApiError(200, "bad-response");
   return { claimToken: body.claimToken };
