@@ -1,5 +1,5 @@
 import { type Entry, nameError } from "../src/entries";
-import { normalizePicks } from "../src/picks";
+import { newToken, normalizePicks } from "../src/picks";
 
 /**
  * Worker entry: `/api/*` is the preference-session API backed by D1; every other
@@ -52,15 +52,6 @@ async function readJson(request: Request): Promise<unknown> {
   } catch {
     return undefined;
   }
-}
-
-function newToken(): string {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
 }
 
 async function sha256Hex(text: string): Promise<string> {

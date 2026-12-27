@@ -6,6 +6,15 @@
  */
 export const MAX_PICKS = 3;
 
+export function newToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
 export type NormalizedPicks =
   { ok: true; prizeIds: string[] } | { ok: false; error: "unknown-prize" | "too-many" };
 

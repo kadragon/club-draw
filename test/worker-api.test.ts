@@ -325,6 +325,31 @@ describe("operator client round-trip", () => {
 });
 
 describe("participant client round-trip", () => {
+  it("lets the participant retry when the first successful reply is lost", async () => {
+    const { sessionId, adminToken } = await openSession();
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const submission = { participantId: "p1", prizeIds: ["a"] };
+    const loseReply = async (url: string, init?: RequestInit) => {
+      const response = await fetchApi(url, init);
+      if (response.ok) throw new TypeError("connection dropped");
+      return response;
+    };
+    await expect(clientSubmit(loseReply, sessionId, submission)).rejects.toMatchObject({
+      code: "network",
+    });
+
+    const { claimToken } = await clientSubmit(fetchApi, sessionId, submission);
+    await clientSubmit(fetchApi, sessionId, { ...submission, claimToken, prizeIds: ["b"] });
+    await clientClose(fetchApi, sessionId, adminToken);
+    expect((await clientPull(fetchApi, sessionId, adminToken)).picks).toEqual({
+      a: [],
+      b: ["p1"],
+      c: [],
+      d: [],
+    });
+  });
+
   it("rejects old-tab overwrites only after that participant switches to individual storage", async () => {
     const fetchApi = (url: string, init?: RequestInit) =>
       worker.fetch(new Request(`http://local${url}`, init), env);

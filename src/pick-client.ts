@@ -1,5 +1,5 @@
 import type { Entry } from "./entries.js";
-import { MAX_PICKS } from "./picks.js";
+import { MAX_PICKS, newToken } from "./picks.js";
 import { type FetchLike, request, SessionApiError, sessionPath } from "./session.js";
 
 /**
@@ -129,18 +129,35 @@ export async function fetchPickSession(fetchFn: FetchLike, id: string): Promise<
   return { closed: body.closed, participants: body.participants, prizes: body.prizes };
 }
 
+// Keep an unconfirmed first submission separate from the claims shown as submitted.
+// A retry in this page must work even if the Worker committed before the reply was lost.
+const pendingClaims = new Map<string, string>();
+
 export async function submitPicks(
   fetchFn: FetchLike,
   id: string,
   submission: { participantId: string; prizeIds: string[]; claimToken?: string },
 ): Promise<{ claimToken: string }> {
-  const body = await request<{ claimToken?: unknown }>(fetchFn, sessionPath(id, "/pick"), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...submission, claimStorage: "participant" }),
-  });
-  if (typeof body.claimToken !== "string") throw new SessionApiError(200, "bad-response");
-  return { claimToken: body.claimToken };
+  const key = participantKey(id, submission.participantId);
+  const claimToken = submission.claimToken ?? pendingClaims.get(key) ?? newToken();
+  if (!submission.claimToken) pendingClaims.set(key, claimToken);
+  try {
+    const body = await request<{ claimToken?: unknown }>(fetchFn, sessionPath(id, "/pick"), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...submission, claimToken, claimStorage: "participant" }),
+    });
+    if (typeof body.claimToken !== "string") throw new SessionApiError(200, "bad-response");
+    pendingClaims.delete(key);
+    return { claimToken: body.claimToken };
+  } catch (err) {
+    // A first attempt with a fresh token still means "already submitted" on a mismatch.
+    if (!submission.claimToken && err instanceof SessionApiError && err.code === "bad-claim") {
+      pendingClaims.delete(key);
+      throw new SessionApiError(409, "already-submitted");
+    }
+    throw err;
+  }
 }
 
 /** Participant-facing Korean text for an API failure. */
