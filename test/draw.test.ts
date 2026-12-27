@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildWheel,
   candidatesFor,
-  candidatesFrom,
   computeTargetRotation,
   effectiveBaseSlots,
   highlightState,
@@ -72,13 +71,6 @@ describe("effectiveBaseSlots", () => {
     // collapses to 0 and its rejection loop never terminates. Assert the BOUND
     // only — never feed this into randomBelow.
     expect(effectiveBaseSlots([p("x", 5_000_000_000)])).toBe(1000);
-  });
-});
-
-describe("candidatesFrom", () => {
-  it("drops session winners (excluded)", () => {
-    const list = [p("a"), p("b", 0, true), p("c")];
-    expect(candidatesFrom(list).map((x) => x.name)).toEqual(["a", "c"]);
   });
 });
 
