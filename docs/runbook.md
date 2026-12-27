@@ -40,7 +40,7 @@ bun run cf d1 migrations list "$DB_ID" --dir migrations           # 원격 미�
 1. 운영자 SPA에서 추첨 방식 **선호**로 전환 → 서버 저장 고지 확인 → 세션 개설.
    화면의 운영자 토큰을 **복사해 보관**(토큰은 이 브라우저 localStorage에만 있음).
 2. QR(`/pick?s={id}`)을 스크린·인쇄물로 배포. 참가자는 명부에서 본인 선택 → 최대 3개 제출.
-   같은 기기에서는 마감 전까지 수정 가능(claim 조회 순서: `club-draw:claim:["sessionId","participantId"]:edit` → `club-draw:claim:["sessionId","participantId"]` → `club-draw:pick:{sessionId}`).
+   같은 기기에서는 마감 전까지 수정 가능. [Participant edits at full quota](#participant-edits-at-full-quota)
 3. **마감** → 자동으로 스냅샷 pull. pull 실패 시 "선택 결과 가져오기"로 재시도. 이후 추첨은 오프라인.
 4. 행사 후 **서버에서 세션 삭제**(되돌릴 수 없음) → 명단·선택 행 삭제. 이후 `GET /api/session/:id`가 404를 돌려주고 `/pick?s=` 페이지(200)는 오류 문구를 띄운다. 로컬 picks는 남는다.
 5. 세션 초기화·백업 복원은 로컬 `state.session`(운영자 토큰)을 비운다 → 서버 세션이 열려 있거나
@@ -52,6 +52,21 @@ bun run cf d1 migrations list "$DB_ID" --dir migrations           # 원격 미�
 6. 추첨은 탭 하나에서만 진행할 것. 명단·기록은 마지막에 저장한 탭의 것이 남고, 다른 탭의 세션(토큰·picks)은
    따로 보관된다. 세션이 없는 상태에서 새로고침하면 그 세션이 다시 나타난다. 이미 삭제한 세션의 picks로 추첨 중이면
    세션 초기화 뒤에 나타나고, 명단이 그 세션과 다르면(백업 복원 뒤) 삭제 전용으로 나타난다.
+
+### Participant edits at full quota
+
+If the form says “수정했습니다. 이 기기에 저장하지 못했습니다.”, the server accepted the edit.
+Keep the tab open to retain the new selection and edit it again before the session closes.
+Reloading can show the previous selection. Do not clear site data, which also removes the claim token.
+
+The participant key is `club-draw:claim:["sessionId","participantId"]`. Web Locks serialize writes
+to its `:edit` key. Without Web Locks, the client writes a separate `:edit:<sequence>` key before
+removing older versions. On reload it uses the highest confirmed sequence for the same claim.
+It still reads the original participant key and the legacy session key `club-draw:pick:{sessionId}`.
+
+Even an equal-size edit needs space for both entries. Deleting the old entry first risks losing it
+if the write fails. Reusing its key lets a delayed tab overwrite a newer edit between the sequence
+check and the write.
 
 ## 사다리 무대 규칙
 
