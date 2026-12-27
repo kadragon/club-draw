@@ -95,7 +95,7 @@ export function candidatesFor(
 ): CandidatePool {
   const remaining = candidatesFrom(participants);
   if (mode !== "preference") return { candidates: remaining, fellBack: false };
-  const pickers = new Set(picks[prizeId] ?? []);
+  const pickers = new Set(Object.hasOwn(picks, prizeId) ? picks[prizeId] : []);
   const preferred = remaining.filter((p) => pickers.has(p.id));
   if (preferred.length > 0) return { candidates: preferred, fellBack: false };
   return { candidates: remaining, fellBack: remaining.length > 0 };

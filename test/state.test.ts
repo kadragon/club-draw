@@ -869,6 +869,19 @@ it.each([false, true])(
   },
 );
 
+it("falls back after reset clears the snapshot for an inherited prize key", () => {
+  const state = defaultState();
+  state.settings.mode = "preference";
+  state.participants = [p("a"), p("b")];
+  state.prizes = [{ id: "__proto__", name: "gift" }];
+  state.picks = { ["__proto__"]: ["a"] };
+  resetSessionState(state);
+  expect(candidatesFor(state.participants, state.settings.mode, state.picks, "__proto__")).toEqual({
+    candidates: state.participants,
+    fellBack: true,
+  });
+});
+
 describe("recordWin", () => {
   const AT = "2026-09-22T00:00:00.000Z";
 
