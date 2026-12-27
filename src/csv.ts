@@ -45,9 +45,10 @@ export function decodeBackup(token: string): BackupData {
   if (typeof data !== "object" || data === null || Array.isArray(data)) {
     throw new Error("backup root must be an object");
   }
-  const obj = data as Record<string, unknown>;
-  const participants = Array.isArray(obj.participants) ? obj.participants : [];
-  const prizes = Array.isArray(obj.prizes) ? obj.prizes : [];
+  const { participants = [], prizes = [] } = data as Record<string, unknown>;
+  if (!Array.isArray(participants) || !Array.isArray(prizes)) {
+    throw new Error("backup participants and prizes must be arrays");
+  }
   return {
     participants: participants
       .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null)

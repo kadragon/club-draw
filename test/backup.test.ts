@@ -123,6 +123,17 @@ describe("decodeBackup — malformed input throws", () => {
     expect(() => decodeBackup(token)).toThrow();
   });
 
+  it.each(["participants", "prizes"])(
+    "rejects a malformed %s list, but allows an omitted one",
+    (key) => {
+      const other = key === "participants" ? "prizes" : "participants";
+      const partial = { [other]: [{ name: "A" }] };
+      expect(decodeBackup(btoa(JSON.stringify(partial)))[other]).toMatchObject([{ name: "A" }]);
+      const malformed = { ...partial, [key]: { name: "B" } };
+      expect(() => decodeBackup(btoa(JSON.stringify(malformed)))).toThrow();
+    },
+  );
+
   it("throws on non-base64 string", () => {
     expect(() => decodeBackup("not-base64!!!")).toThrow();
   });
