@@ -106,8 +106,8 @@ sequence to detect an older successful response arriving after a newer save in a
 맞추지 않는다(마지막 저장이 남는다).
 
 A settings edit patches just that field in the latest stored round. If a full save failed
-and the entry has not changed since, the next edit retries that save. A missing or unreadable
-entry is rebuilt from the live tab.
+and the entry still matches this tab's last load or successful full save, the next edit retries
+that save. A missing or unreadable entry is rebuilt from the live tab.
 
 After deletion, `club-draw:v1` pairs the offline picks with `offlineSessionId` so a stale tab
 can preserve the matching snapshot without keeping an admin token. A running draw keeps its

@@ -843,14 +843,16 @@ it.each([null, "{bad", "null", "[]"])(
   },
 );
 
-it.each([false, true])(
-  "retries a failed draw on a settings save unless another tab saved first (other save: %s)",
-  (otherSaved) => {
+it.each(["none", "before", "after"])(
+  "retries a failed draw only on the same stored round (other save: %s)",
+  (otherSave) => {
     const live = defaultState();
     live.participants = [p("a"), p("b")];
     live.prizes = [{ id: "z", name: "gift" }];
     saveState(live);
     const other = loadState();
+    recordWin(other, "b", "z", "2026-12-27T00:00:01.000Z");
+    if (otherSave === "before") saveState(other);
     recordWin(live, "a", "z", "2026-12-27T00:00:00.000Z");
     const { setItem } = localStorage;
     localStorage.setItem = () => {
@@ -858,13 +860,10 @@ it.each([false, true])(
     };
     expect(saveState(live)).toBe(false);
     localStorage.setItem = setItem;
-    if (otherSaved) {
-      recordWin(other, "b", "z", "2026-12-27T00:00:01.000Z");
-      saveState(other);
-    }
+    if (otherSave === "after") saveState(other);
     live.settings.sound = false;
     expect(saveState(live, "sound")).toBe(true);
-    const expected = otherSaved ? other : live;
+    const expected = otherSave === "none" ? live : other;
     expect(loadState()).toEqual({ ...expected, settings: live.settings });
   },
 );
