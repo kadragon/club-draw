@@ -1346,7 +1346,7 @@ els.sessionOpen.addEventListener("click", () => {
         persist();
         renderSession();
       },
-      release: forgetDeleted,
+      release: (session) => forgetDeleted(session, state),
     });
     if (outcome !== "opened") {
       els.sessionMsg.textContent =
@@ -1392,7 +1392,7 @@ els.sessionDelete.addEventListener("click", async () => {
       return;
     }
     // Before the save, which would keep a stored handle this tab no longer holds.
-    forgetDeleted(s);
+    forgetDeleted(s, state);
     if (outcome === "stale") return;
     // A delete-only handle is not part of this round, so there is no round change to save.
     if (!s.deleteOnly) persist();
@@ -1497,7 +1497,7 @@ function startNewRound(end: () => void) {
   const dropped = state.session;
   end();
   // The operator confirmed that this token goes; the save below would keep it otherwise.
-  if (dropped) dropHandle(dropped);
+  if (dropped) dropHandle(dropped, state);
   els.sessionMsg.textContent = "";
   ladderRun = null;
   els.overlay.hidden = true;

@@ -356,13 +356,17 @@ export function saveLeftHandle(session: SessionRef): void {
  * written only when it holds this handle too; another tab's session stays there. A tab that
  * still runs this session stores it again; for a deleted one see {@link forgetDeleted}.
  */
-export function dropHandle(session: SessionRef): void {
+export function dropHandle(session: SessionRef, owner?: AppState): void {
   try {
     localStorage.removeItem(HANDLE_PREFIX + session.id);
     const stored = readState();
     if (stored.session?.id !== session.id) return;
     const offlineSessionId = stored.session.deleteOnly ? offline.get(stored.picks)?.id : session.id;
-    localStorage.setItem(KEY, JSON.stringify({ ...stored, session: null, offlineSessionId }));
+    const updated = JSON.stringify({ ...stored, session: null, offlineSessionId });
+    localStorage.setItem(KEY, updated);
+    // The reset or restore will save next. Advance only the tab that made this write.
+    const saved = owner && savedRounds.get(owner);
+    if (saved && saved.raw === savedRounds.get(stored)?.raw) saved.raw = updated;
   } catch {
     // storage unavailable — nothing was stored either.
   }
@@ -373,8 +377,8 @@ export function dropHandle(session: SessionRef): void {
  * copy, in the memory of another tab or stored by it, count as no session. Marks stay, since
  * no tab can tell when the last copy is gone; ids are never reused.
  */
-export function forgetDeleted(session: SessionRef): void {
-  dropHandle(session); // first: it frees the room for the mark
+export function forgetDeleted(session: SessionRef, owner?: AppState): void {
+  dropHandle(session, owner); // first: it frees the room for the mark
   try {
     localStorage.setItem(DELETED_PREFIX + session.id, "");
   } catch {

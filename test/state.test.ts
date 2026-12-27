@@ -915,3 +915,22 @@ describe("recordWin", () => {
     expect(s.records).toEqual([]);
   });
 });
+
+it("retries a failed restore after this tab drops its own session handle", () => {
+  const live = defaultState();
+  live.participants = [p("a")];
+  const session = { id: "s", adminToken: "t", closedAt: null };
+  live.session = session;
+  saveState(live);
+  applyBackupData(live, { participants: [{ name: "Restored", cumulativeWins: 2 }], prizes: [] });
+  dropHandle(session, live);
+  const { setItem } = localStorage;
+  localStorage.setItem = () => {
+    throw new Error("quota");
+  };
+  expect(saveState(live)).toBe(false);
+  localStorage.setItem = setItem;
+  live.settings.sound = false;
+  expect(saveState(live, "sound")).toBe(true);
+  expect(loadState()).toEqual(live);
+});
