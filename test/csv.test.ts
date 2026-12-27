@@ -251,6 +251,17 @@ describe("mergeSessionWins", () => {
     expect(merged.map((p) => p.cumulativeWins)).toEqual([2, 0, 1]);
   });
 
+  it("distinguishes a winner id from another participant's name in both record formats", () => {
+    const roster = [
+      { id: "key", name: "A", cumulativeWins: 0 },
+      { id: "other", name: "key", cumulativeWins: 0 },
+    ];
+    const totals = (record: DrawRecord) =>
+      mergeSessionWins(roster, [record]).map((p) => p.cumulativeWins);
+    expect(totals({ ...rec("A"), winnerId: "key" })).toEqual([1, 0]);
+    expect(totals(rec("key"))).toEqual([0, 1]);
+  });
+
   it("credits only the winning participant when names collide (by winnerId)", () => {
     const dupes: Participant[] = [
       { id: "a", name: "Bob", cumulativeWins: 0 },

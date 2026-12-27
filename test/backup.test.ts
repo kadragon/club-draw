@@ -118,6 +118,22 @@ describe("decodeBackup — whitespace tolerance (paste gotcha)", () => {
 });
 
 describe("decodeBackup — malformed input throws", () => {
+  it("rejects corrupt UTF-8 inside a name before restoring a different name", () => {
+    const token = btoa('{"participants":[{"name":"A\xffB"}]}');
+    expect(() => decodeBackup(token)).toThrow();
+  });
+
+  it.each(["participants", "prizes"])(
+    "rejects a malformed %s list, but allows an omitted one",
+    (key) => {
+      const other = key === "participants" ? "prizes" : "participants";
+      const partial = { [other]: [{ name: "A" }] };
+      expect(decodeBackup(btoa(JSON.stringify(partial)))[other]).toMatchObject([{ name: "A" }]);
+      const malformed = { ...partial, [key]: { name: "B" } };
+      expect(() => decodeBackup(btoa(JSON.stringify(malformed)))).toThrow();
+    },
+  );
+
   it("throws on non-base64 string", () => {
     expect(() => decodeBackup("not-base64!!!")).toThrow();
   });

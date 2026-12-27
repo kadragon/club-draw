@@ -242,18 +242,33 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
   ]);
   if (inserted!.meta.changes > 0) return json(200, { claimToken });
 
-  const now = await env.DB.prepare(
-    `SELECT closed_at, EXISTS (
-       SELECT 1 FROM pick WHERE session_id = ?1 AND participant_id = ?2
-         AND (claim_hash = ?3 OR instr(claim_hash, ?3 || ':') = 1)
-     ) AS same_claim FROM session WHERE id = ?1`,
+  // A lost reply can cause the same edit to arrive twice. Read the session
+  // and its current selection together, without rewriting the submission.
+  const { results } = await env.DB.prepare(
+    `SELECT s.closed_at, p.claim_hash, p.prize_id FROM session s
+     LEFT JOIN pick p ON p.session_id = s.id AND p.participant_id = ?2
+     WHERE s.id = ?1`,
   )
-    .bind(id, participantId, baseHash)
-    .first<{ closed_at: string | null; same_claim: number }>();
+    .bind(id, participantId)
+    .all<{ closed_at: string | null; claim_hash: string | null; prize_id: string | null }>();
+  const now = results[0];
   if (!now) return fail(404, "not-found");
   if (now.closed_at !== null) return fail(409, "session-closed");
-  if (supplied && now.same_claim) return fail(409, "stale-edit");
-  if (initial && now.same_claim) return fail(409, "claim-exists");
+  if (
+    sequence !== undefined &&
+    results.length === normalized.prizeIds.length &&
+    results.every(
+      (row) =>
+        row.claim_hash === storedHash &&
+        row.prize_id !== null &&
+        normalized.prizeIds.includes(row.prize_id),
+    )
+  ) {
+    return json(200, { claimToken });
+  }
+  const sameClaim = now.claim_hash === baseHash || now.claim_hash?.startsWith(`${baseHash}:`);
+  if (supplied && sameClaim) return fail(409, "stale-edit");
+  if (initial && sameClaim) return fail(409, "claim-exists");
   return supplied ? fail(403, "bad-claim") : fail(409, "already-submitted");
 }
 
