@@ -791,6 +791,38 @@ describe("loadState — draw method", () => {
   });
 });
 
+it("a setting change in an older tab preserves the latest draw and other settings", () => {
+  const round = defaultState();
+  round.participants = [p("a"), p("b")];
+  round.prizes = [{ id: "z", name: "gift" }];
+  saveState(round);
+  const stale = loadState();
+
+  round.settings.spinMs = 2000;
+  recordWin(round, "a", "z", "2026-12-27T00:00:00.000Z");
+  saveState(round);
+
+  stale.settings.sound = false;
+  expect(saveState(stale, "sound")).toBe(true);
+  expect(loadState()).toEqual({ ...round, settings: { ...round.settings, sound: false } });
+  expect(stale.records).toEqual([]);
+});
+
+it.each([null, "{bad", "null", "[]"])(
+  "recovers the live round on a settings save without a usable entry (%s)",
+  (raw) => {
+    const live = defaultState();
+    live.participants = [p("a")];
+    live.prizes = [{ id: "z", name: "gift" }];
+    recordWin(live, "a", "z", "2026-12-27T00:00:00.000Z");
+    if (raw !== null) store.set(KEY, raw);
+
+    live.settings.sound = false;
+    expect(saveState(live, "sound")).toBe(true);
+    expect(loadState()).toEqual(live);
+  },
+);
+
 describe("recordWin", () => {
   const AT = "2026-09-22T00:00:00.000Z";
 

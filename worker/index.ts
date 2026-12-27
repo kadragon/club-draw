@@ -1,5 +1,5 @@
 import { type Entry, nameError } from "../src/entries";
-import { normalizePicks } from "../src/picks";
+import { newToken, normalizePicks } from "../src/picks";
 
 /**
  * Worker entry: `/api/*` is the preference-session API backed by D1; every other
@@ -52,15 +52,6 @@ async function readJson(request: Request): Promise<unknown> {
   } catch {
     return undefined;
   }
-}
-
-function newToken(): string {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -123,11 +114,9 @@ async function createSession(request: Request, env: Env): Promise<Response> {
 }
 
 async function getSession(env: Env, id: string): Promise<Response> {
-  const session = await env.DB.prepare("SELECT closed_at FROM session WHERE id = ?1")
-    .bind(id)
-    .first<SessionRow>();
-  if (!session) return fail(404, "not-found");
-  const [participants, prizes] = await env.DB.batch([
+  // Read the form's availability and contents at the same point in time.
+  const [status, participants, prizes] = await env.DB.batch([
+    env.DB.prepare("SELECT closed_at FROM session WHERE id = ?1").bind(id),
     env.DB.prepare(
       "SELECT participant_id AS id, name FROM session_participant WHERE session_id = ?1 ORDER BY rowid",
     ).bind(id),
@@ -135,8 +124,8 @@ async function getSession(env: Env, id: string): Promise<Response> {
       "SELECT prize_id AS id, name FROM session_prize WHERE session_id = ?1 ORDER BY ord",
     ).bind(id),
   ]);
-  // Every session starts with prizes. Only deletion can remove them between reads.
-  if (prizes!.results.length === 0) return fail(404, "not-found");
+  const session = status!.results[0] as Pick<SessionRow, "closed_at"> | undefined;
+  if (!session) return fail(404, "not-found");
   return json(200, {
     closed: session.closed_at !== null,
     participants: participants!.results,
@@ -158,6 +147,7 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
     participantId?: unknown;
     prizeIds?: unknown;
     claimToken?: unknown;
+    initialClaimToken?: unknown;
     claimStorage?: unknown;
   } | null;
   const participantId = body?.participantId;
@@ -184,17 +174,19 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
   if (normalized.prizeIds.length === 0) return fail(400, "empty");
 
   const supplied = typeof body?.claimToken === "string" && body.claimToken !== "";
-  const claimToken = supplied ? (body!.claimToken as string) : newToken();
+  const initial = typeof body?.initialClaimToken === "string" ? body.initialClaimToken : "";
+  const claimToken = supplied ? (body!.claimToken as string) : initial || newToken();
   const claimHash = await sha256Hex(claimToken);
   // Old tabs write a session-wide cache that cannot update a participant key.
   // Upgrade on the first individual save and never let a legacy write replace it.
   const storedHash = body?.claimStorage === "participant" ? `participant:${claimHash}` : claimHash;
   const open = "EXISTS (SELECT 1 FROM session WHERE id = ?1 AND closed_at IS NULL)";
 
+  // An unconfirmed PUT can arrive after a successful retry. Only an edit may replace rows.
   const [, inserted] = await env.DB.batch([
     env.DB.prepare(
       `DELETE FROM pick WHERE session_id = ?1 AND participant_id = ?2 AND claim_hash IN (?3, ?4) AND ${open}`,
-    ).bind(id, participantId, claimHash, storedHash),
+    ).bind(id, participantId, supplied ? claimHash : null, supplied ? storedHash : null),
     env.DB.prepare(
       `INSERT INTO pick (session_id, participant_id, prize_id, claim_hash, at)
        SELECT ?1, ?2, value, ?3, ?4 FROM json_each(?5)
@@ -210,11 +202,16 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
   ]);
   if (inserted!.meta.changes > 0) return json(200, { claimToken });
 
-  const now = await env.DB.prepare("SELECT closed_at FROM session WHERE id = ?1")
-    .bind(id)
-    .first<SessionRow>();
+  const now = await env.DB.prepare(
+    `SELECT closed_at, EXISTS (
+       SELECT 1 FROM pick WHERE session_id = ?1 AND participant_id = ?2 AND claim_hash = ?3
+     ) AS same_claim FROM session WHERE id = ?1`,
+  )
+    .bind(id, participantId, storedHash)
+    .first<{ closed_at: string | null; same_claim: number }>();
   if (!now) return fail(404, "not-found");
   if (now.closed_at !== null) return fail(409, "session-closed");
+  if (initial && now.same_claim) return fail(409, "claim-exists");
   return supplied ? fail(403, "bad-claim") : fail(409, "already-submitted");
 }
 

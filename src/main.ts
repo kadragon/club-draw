@@ -194,8 +194,8 @@ const ladderResultDialog = createDialog(
 const resultDialog = createDialog(els.resultOverlay, els.resultClose, els.exportCsv);
 
 // ── Helpers ───────────────────────────────────────────────────────────────
-function persist(): boolean {
-  const saved = saveState(state);
+function persist(setting?: keyof AppState["settings"]): boolean {
+  const saved = saveState(state, setting);
   letGoOfDeleted();
   return saved;
 }
@@ -1279,12 +1279,12 @@ els.sSpin.addEventListener("change", () => {
   const seconds = Number(els.sSpin.value);
   state.settings.spinMs = clampSpinMs(seconds ? seconds * 1000 : DEFAULT_SETTINGS.spinMs);
   els.sSpin.value = String(state.settings.spinMs / 1000);
-  persist();
+  persist("spinMs");
 });
 els.sSound.addEventListener("change", () => {
   state.settings.sound = els.sSound.checked;
   if (state.settings.sound) unlockAudio();
-  persist();
+  persist("sound");
 });
 // Mode changes the candidate pool, so it is wheel geometry — gated like a delete
 // and followed by a full re-render (wheel, counts, badge, START gate).
@@ -1294,7 +1294,7 @@ els.sMode.addEventListener("change", () => {
     return;
   }
   state.settings.mode = els.sMode.value === "preference" ? "preference" : "all";
-  persist();
+  persist("mode");
   renderAll();
 });
 
@@ -1304,7 +1304,7 @@ els.sMethod.addEventListener("change", () => {
     return;
   }
   state.settings.method = els.sMethod.value === "ladder" ? "ladder" : "wheel";
-  persist();
+  persist("method");
   renderAll();
   // The ladder canvas sizes from its CSS box, which only exists once it is shown.
   requestAnimationFrame(renderLadder);

@@ -165,13 +165,22 @@ export function loadState(): AppState {
 // null marks a stale pool whose fallback expired before the next snapshot was available.
 const offline = new WeakMap<PicksMap, { id: string; picks: PicksMap } | null>();
 
+function storedRound(): Record<string, unknown> | null {
+  const raw = localStorage.getItem(KEY);
+  if (!raw) return null;
+  try {
+    const data: unknown = JSON.parse(raw);
+    return isObj(data) && !Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 function readState(): AppState {
   const base = defaultState();
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return base;
-    const data = JSON.parse(raw) as unknown;
-    if (!isObj(data)) return base;
+    const data = storedRound();
+    if (!data) return base;
 
     const participants = Array.isArray(data.participants)
       ? (data.participants as unknown[]).filter(isObj).map((p) => ({
@@ -227,14 +236,25 @@ function clampInt(v: number, lo: number, hi: number, fallback: number): number {
 }
 
 /**
- * Save the whole state of this tab; false when it could not be stored. Every tab overwrites
+ * Save one changed setting or the whole state of this tab. Every tab overwrites
  * the same entry, so a session handle, the only copy of its operator token, also gets a key
  * of its own: this tab's one, and one that is found in the entry. A handle that is meant to
  * go is dropped with {@link dropHandle} before the save, and one whose session the server
  * deleted is never stored.
  */
-export function saveState(state: AppState): boolean {
+export function saveState(state: AppState, setting?: keyof Settings): boolean {
   try {
+    if (setting) {
+      // A settings edit must not roll back another tab's draw or offline snapshot.
+      const latest = storedRound();
+      if (latest) {
+        const settings = isObj(latest.settings) ? latest.settings : {};
+        latest.settings = { ...settings, [setting]: state.settings[setting] };
+        localStorage.setItem(KEY, JSON.stringify(latest));
+        return true;
+      }
+      // No usable round to patch. Recover this tab's data with a full save.
+    }
     const stored = readState();
     // One try for all writes: when a handle has no room, the entry must not be overwritten.
     if (stored.session && stored.session.id !== state.session?.id) writeRound(stored);

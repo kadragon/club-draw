@@ -109,6 +109,27 @@ describe("session creation", () => {
     }
   });
 
+  it("shows the closed form if the operator closes before the roster is read", async () => {
+    const { sessionId, adminToken } = await openSession();
+    const path = `/api/session/${sessionId}`;
+    const view = await clientFetchPick(
+      (url, init) =>
+        worker.fetch(new Request(`http://local${url}`, init), {
+          ...env,
+          DB: {
+            prepare: (sql) => env.DB.prepare(sql),
+            async batch(statements) {
+              const closed = await call("POST", `${path}/close`, undefined, adminToken);
+              expect(closed.status).toBe(200);
+              return env.DB.batch(statements);
+            },
+          },
+        }),
+      sessionId,
+    );
+    expect(view).toEqual({ closed: true, ...roster });
+  });
+
   it("404s an unknown session", async () => {
     expect((await call("GET", "/api/session/nope")).status).toBe(404);
   });
@@ -325,6 +346,57 @@ describe("operator client round-trip", () => {
 });
 
 describe("participant client round-trip", () => {
+  it("lets the participant retry when the first successful reply is lost", async () => {
+    const { sessionId, adminToken } = await openSession();
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const submission = { participantId: "p1", prizeIds: ["a"] };
+    const loseReply = async (url: string, init?: RequestInit) => {
+      const response = await fetchApi(url, init);
+      if (response.ok) throw new TypeError("connection dropped");
+      return response;
+    };
+    await expect(clientSubmit(loseReply, sessionId, submission)).rejects.toMatchObject({
+      code: "network",
+    });
+
+    const { claimToken } = await clientSubmit(fetchApi, sessionId, submission);
+    await clientSubmit(fetchApi, sessionId, { ...submission, claimToken, prizeIds: ["b"] });
+    await clientClose(fetchApi, sessionId, adminToken);
+    expect((await clientPull(fetchApi, sessionId, adminToken)).picks).toEqual({
+      a: [],
+      b: ["p1"],
+      c: [],
+      d: [],
+    });
+  });
+
+  it("keeps the confirmed retry when a disconnected first PUT arrives last", async () => {
+    const { sessionId, adminToken } = await openSession();
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const delayed: Request[] = [];
+    const disconnect = async (url: string, init?: RequestInit) => {
+      delayed.push(new Request(`http://local${url}`, init));
+      throw new TypeError("connection dropped");
+    };
+    for (const prize of ["a", "b"]) {
+      await expect(
+        clientSubmit(disconnect, sessionId, { participantId: "p1", prizeIds: [prize] }),
+      ).rejects.toMatchObject({ code: "network" });
+    }
+    await clientSubmit(fetchApi, sessionId, { participantId: "p1", prizeIds: ["c"] });
+    for (const request of delayed) await worker.fetch(request, env);
+
+    await clientClose(fetchApi, sessionId, adminToken);
+    expect((await clientPull(fetchApi, sessionId, adminToken)).picks).toEqual({
+      a: [],
+      b: [],
+      c: ["p1"],
+      d: [],
+    });
+  });
+
   it("rejects old-tab overwrites only after that participant switches to individual storage", async () => {
     const fetchApi = (url: string, init?: RequestInit) =>
       worker.fetch(new Request(`http://local${url}`, init), env);
