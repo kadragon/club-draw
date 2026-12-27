@@ -57,14 +57,14 @@ export function claimKey(sessionId: string): string {
 
 /** Parse the stored claims, dropping anything malformed rather than failing the page. */
 export function readClaims(raw: string | null): Claims {
+  const out: Claims = Object.create(null);
   let parsed: unknown;
   try {
     parsed = raw === null ? null : JSON.parse(raw);
   } catch {
-    return {};
+    return out;
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-  const out: Claims = {};
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return out;
   for (const [participantId, v] of Object.entries(parsed)) {
     const c = v as Partial<Claim> | null;
     if (typeof c?.claimToken !== "string" || c.claimToken === "") continue;
@@ -83,7 +83,7 @@ export function readClaims(raw: string | null): Claims {
 }
 
 export function withClaim(claims: Claims, participantId: string, claim: Claim): Claims {
-  return { ...claims, [participantId]: claim };
+  return Object.assign(Object.create(null), claims, { [participantId]: claim });
 }
 
 // Separate keys prevent tabs with stale copies of the session from overwriting each other.
@@ -92,7 +92,7 @@ function participantKey(sessionId: string, participantId: string): string {
 }
 
 export function loadClaims(sessionId: string, participants: readonly Entry[]): Claims {
-  let claims: Claims = {};
+  let claims: Claims = Object.create(null);
   try {
     claims = readClaims(localStorage.getItem(claimKey(sessionId)));
     for (const { id } of participants) {

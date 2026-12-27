@@ -114,6 +114,26 @@ describe("participant edit token storage", () => {
     expect(loadClaims("s", ROSTER).p1?.prizeIds).toEqual(["c"]);
   });
 
+  it("only treats stored participants as submitted, including inherited property names", () => {
+    const roster = [
+      { id: "constructor", name: "A" },
+      { id: "__proto__", name: "B" },
+    ];
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+    expect(loadClaims("s", roster)[roster[0]!.id]).toBeUndefined();
+    const claim = { claimToken: "t", prizeIds: ["a"] };
+    saveClaim("s", "__proto__", claim);
+    const saved = loadClaims("s", roster);
+    expect(Object.keys(saved)).toEqual(["__proto__"]);
+    const next = withClaim(saved, "p1", claim);
+    expect(next[roster[1]!.id]).toEqual(claim);
+    expect(next[roster[0]!.id]).toBeUndefined();
+  });
+
   it("reports when the device cannot save an accepted submission", () => {
     vi.stubGlobal("localStorage", {
       getItem: () => null,
