@@ -40,7 +40,7 @@ export function decodeBackup(token: string): BackupData {
   const latin1 = atob(trimmed); // throws on invalid base64
   const bytes = new Uint8Array(latin1.length);
   for (let i = 0; i < latin1.length; i++) bytes[i] = latin1.charCodeAt(i);
-  const json = new TextDecoder().decode(bytes);
+  const json = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const data = JSON.parse(json) as unknown; // throws on invalid JSON
   if (typeof data !== "object" || data === null || Array.isArray(data)) {
     throw new Error("backup root must be an object");
