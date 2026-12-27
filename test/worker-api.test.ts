@@ -540,12 +540,44 @@ describe("participant client round-trip", () => {
     const ordered = { ...edit, prizeIds: ["c"], editSequence: 9 };
     expect((await pick(sessionId, ordered)).status).toBe(200);
     expect((await pick(sessionId, edit)).status).toBe(409);
-    expect((await pick(sessionId, ordered)).status).toBe(409);
+    expect((await pick(sessionId, { ...ordered, prizeIds: ["b"] })).status).toBe(409);
     expect((await pick(sessionId, { ...ordered, editSequence: 10 })).status).toBe(200);
     expect((await pick(sessionId, { ...ordered, editSequence: 11, claimToken: "x" })).status).toBe(
       403,
     );
     expect((await pick(sessionId, { ...ordered, editSequence: 11.5 })).status).toBe(400);
+  });
+
+  it("acknowledges only an identical replay of the latest edit while open", async () => {
+    const { sessionId, adminToken } = await openSession();
+    const first = await pick(sessionId, { participantId: "p1", prizeIds: ["a"] });
+    const { claimToken } = (await first.json()) as { claimToken: string };
+    const edit = {
+      participantId: "p1",
+      claimStorage: "participant",
+      claimToken,
+      prizeIds: ["b", "c"],
+      editSequence: 9,
+    };
+    expect((await pick(sessionId, edit)).status).toBe(200);
+    const replay = await pick(sessionId, edit);
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ claimToken });
+    expect((await pick(sessionId, { ...edit, claimToken: "wrong" })).status).toBe(403);
+
+    for (const change of [{ prizeIds: ["b"] }, { prizeIds: ["b", "d"] }, { editSequence: 8 }]) {
+      const conflict = await pick(sessionId, { ...edit, ...change });
+      expect(conflict.status).toBe(409);
+      expect(await conflict.json()).toEqual({ error: "stale-edit" });
+    }
+
+    const path = `/api/session/${sessionId}`;
+    await call("POST", `${path}/close`, undefined, adminToken);
+    const closed = await pick(sessionId, edit);
+    expect(closed.status).toBe(409);
+    expect(await closed.json()).toEqual({ error: "session-closed" });
+    const snapshot = await call("GET", `${path}/snapshot`, undefined, adminToken);
+    expect(await snapshot.json()).toMatchObject({ picks: { a: [], b: ["p1"], c: ["p1"], d: [] } });
   });
 
   it("rejects old-tab overwrites only after that participant switches to individual storage", async () => {
