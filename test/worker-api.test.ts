@@ -235,6 +235,8 @@ describe("pick submission", () => {
     expect(await late.json()).toEqual({ error: "session-closed" });
     const edit = await pick(sessionId, { participantId: "p1", prizeIds: ["b"], claimToken });
     expect(edit.status).toBe(409);
+    const snapshot = await call("GET", `/api/session/${sessionId}/snapshot`, undefined, adminToken);
+    expect(await snapshot.json()).toMatchObject({ picks: { a: ["p1"], b: [] } });
   });
 });
 
@@ -353,6 +355,7 @@ describe("session deletion", () => {
 
   it("removes every row of the session so the pick page 404s, leaving other sessions", async () => {
     const other = await openSession();
+    await pick(other.sessionId, { participantId: "p2", prizeIds: ["a"] });
     const { sessionId, adminToken } = await openSession();
     await pick(sessionId, { participantId: "p2", prizeIds: ["b", "c"] });
 
@@ -364,7 +367,13 @@ describe("session deletion", () => {
     expect((await call("DELETE", `/api/session/${sessionId}`, undefined, adminToken)).status).toBe(
       404,
     );
-    expect((await call("GET", `/api/session/${other.sessionId}`)).status).toBe(200);
+    const otherPath = `/api/session/${other.sessionId}`;
+    const form = await call("GET", otherPath);
+    expect(form.status).toBe(200);
+    expect(await form.json()).toEqual({ closed: false, ...roster });
+    await call("POST", `${otherPath}/close`, undefined, other.adminToken);
+    const snapshot = await call("GET", `${otherPath}/snapshot`, undefined, other.adminToken);
+    expect(await snapshot.json()).toMatchObject({ picks: { a: ["p2"] } });
   });
 
   it("recovers a lost open reply and deletes the only copy of the session", async () => {

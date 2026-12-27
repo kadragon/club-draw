@@ -241,10 +241,11 @@ describe("selectWinner integration", () => {
   });
 
   it("picks the weighted winner from the pool it was handed", () => {
-    // pool: a(base5,slots5), c(base5,slots5) -> total 10
-    // stub r=7 -> idx0 range [0,5), idx1 range [5,10) -> index 1 => "c"
-    const pool = candidatesFor([p("a"), p("b", 0, true), p("c")], "all", {}, "z1").candidates;
-    const result = selectWinner(pool, 5, stubRng(7).rng);
+    // Excluded b still sets base 5. Roll 6 lands in c's [5,10).
+    // Recomputing base from the two eligible players would give a the win.
+    const roster = [p("a"), p("b", 4, true), p("c")];
+    const pool = candidatesFor(roster, "all", {}, "z1").candidates;
+    const result = selectWinner(pool, effectiveBaseSlots(roster), stubRng(6).rng);
     expect(result).not.toBeNull();
     expect(result!.winner.name).toBe("c");
     expect(result!.index).toBe(1);

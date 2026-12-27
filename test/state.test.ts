@@ -849,12 +849,21 @@ describe("recordWin", () => {
   it("excludes the winner, marks the prize, appends a record — carry-over untouched", () => {
     const s = defaultState();
     s.participants = [p("a", { cumulativeWins: 2 }), p("b")];
-    s.prizes = [{ id: "z1", name: "gift" }];
+    s.prizes = [
+      { id: "z1", name: "gift" },
+      { id: "z2", name: "book" },
+    ];
     expect(recordWin(s, "a", "z1", AT)).toBe(true);
     expect(s.participants[0]).toMatchObject({ excluded: true, cumulativeWins: 2 });
     expect(s.participants[1]!.excluded).toBe(false);
     expect(s.prizes[0]).toMatchObject({ drawn: true, winnerId: "a" });
     expect(s.records).toEqual([{ prize: "gift", winner: "a", winnerId: "a", at: AT }]);
+
+    expect(recordWin(s, "b", "z2", AT)).toBe(true);
+    expect(s.records.map((r) => [r.prize, r.winner])).toEqual([
+      ["gift", "a"],
+      ["book", "b"],
+    ]);
   });
 
   it("unknown winner or prize changes nothing", () => {
