@@ -176,7 +176,7 @@ async function submit(): Promise<void> {
       ...(claimToken ? { claimToken } : {}),
     });
     const claim = { ...res, prizeIds };
-    const saved = saveClaim(sessionId, who.id, claim);
+    const saved = await saveClaim(sessionId, who.id, claim);
     if (saved === "stale-edit") throw new SessionApiError(409, saved);
     claims = withClaim(claims, who.id, claim);
     const confirmation = claimToken ? "수정했습니다." : "제출했습니다.";

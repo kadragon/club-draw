@@ -95,6 +95,8 @@ guarded delete. Unsequenced clients can still edit their existing claims until t
 sequenced edit. An identical replay of the latest edit succeeds while the session is open.
 Older or conflicting edits return 409 (`stale-edit`). The participant cache keeps the confirmed
 sequence to detect an older successful response arriving after a newer save in another tab.
+Where supported, Web Locks serialize the cache read and write per session and participant.
+Without Web Locks the sequence check still covers replies processed one at a time.
 
 토큰은 평문 저장하지 않는다 — D1엔 SHA-256 hex만. 운영자 토큰은 운영자 localStorage의
 `state.session.adminToken`에만 있다. 추첨 내용을 저장할 때는 `club-draw:v1` 전체를 덮어쓰므로, `saveState`는 자기 세션 핸들과 그 자리에

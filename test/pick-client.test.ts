@@ -84,6 +84,35 @@ describe("claim storage", () => {
 
 describe("participant edit token storage", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("serializes another tab's confirmation between reading and writing the cache", async () => {
+    const store = new Map<string, string>();
+    let queue = Promise.resolve<unknown>(undefined);
+    vi.stubGlobal("navigator", {
+      locks: {
+        request(_name: string, action: () => unknown) {
+          queue = queue.then(action);
+          return queue;
+        },
+      },
+    });
+    const confirm = (prize: string, editSequence: number) =>
+      saveClaim("s", "p1", { claimToken: "t", prizeIds: [prize], editSequence });
+    let later: unknown;
+    let interleave = true;
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem(key: string, value: string) {
+        if (interleave) {
+          interleave = false;
+          later = confirm("c", 2);
+        }
+        store.set(key, value);
+      },
+    });
+    await confirm("b", 1);
+    await later;
+    expect(loadClaims("s", ROSTER).p1?.prizeIds).toEqual(["c"]);
+  });
 
   it("keeps the later confirmed selection when an earlier success arrives last", async () => {
     const store = new Map<string, string>();
@@ -114,7 +143,7 @@ describe("participant edit token storage", () => {
     expect(loadClaims("s", ROSTER).p1?.prizeIds).toEqual(["c"]);
   });
 
-  it("only treats stored participants as submitted, including inherited property names", () => {
+  it("only treats stored participants as submitted, including inherited property names", async () => {
     const roster = [
       { id: "constructor", name: "A" },
       { id: "__proto__", name: "B" },
@@ -126,7 +155,7 @@ describe("participant edit token storage", () => {
     });
     expect(loadClaims("s", roster)[roster[0]!.id]).toBeUndefined();
     const claim = { claimToken: "t", prizeIds: ["a"] };
-    saveClaim("s", "__proto__", claim);
+    await saveClaim("s", "__proto__", claim);
     const saved = loadClaims("s", roster);
     expect(Object.keys(saved)).toEqual(["__proto__"]);
     const next = withClaim(saved, "p1", claim);
@@ -134,7 +163,7 @@ describe("participant edit token storage", () => {
     expect(next[roster[0]!.id]).toBeUndefined();
   });
 
-  it("reports when the device cannot save an accepted submission", () => {
+  it("reports when the device cannot save an accepted submission", async () => {
     vi.stubGlobal("localStorage", {
       getItem: () => null,
       setItem() {
@@ -142,10 +171,10 @@ describe("participant edit token storage", () => {
       },
     });
 
-    expect(saveClaim("s", "p1", { claimToken: "ta", prizeIds: ["a"] })).toBe(false);
+    expect(await saveClaim("s", "p1", { claimToken: "ta", prizeIds: ["a"] })).toBe(false);
   });
 
-  it("keeps each submission and gives edits precedence over legacy picks in its session", () => {
+  it("keeps each submission and gives edits precedence over legacy picks in its session", async () => {
     const a = { claimToken: "ta", prizeIds: ["a"] };
     const b = { claimToken: "tb", prizeIds: ["b"] };
     const edited = { ...a, prizeIds: ["c"] };
@@ -157,8 +186,8 @@ describe("participant edit token storage", () => {
     });
 
     expect(loadClaims("s", ROSTER)).toEqual({ p1: a });
-    expect(saveClaim("s", "p1", edited)).toBe(true);
-    saveClaim("s", "p2", b);
+    expect(await saveClaim("s", "p1", edited)).toBe(true);
+    await saveClaim("s", "p2", b);
     expect(loadClaims("s", ROSTER)).toEqual({ p1: edited, p2: b });
     expect(loadClaims("other", ROSTER)).toEqual({});
     expect(store.get(claimKey("s"))).toBe(legacy);

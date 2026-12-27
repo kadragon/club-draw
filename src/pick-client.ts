@@ -107,13 +107,13 @@ export function loadClaims(sessionId: string, participants: readonly Entry[]): C
   return claims;
 }
 
-export function saveClaim(
+export async function saveClaim(
   sessionId: string,
   participantId: string,
   claim: Claim,
-): boolean | "stale-edit" {
-  try {
-    const key = participantKey(sessionId, participantId);
+): Promise<boolean | "stale-edit"> {
+  const key = participantKey(sessionId, participantId);
+  const save = (): boolean | "stale-edit" => {
     // Another tab may have confirmed a newer edit while this reply was in flight.
     const saved = readClaims(localStorage.getItem(key))[participantId];
     if (
@@ -124,6 +124,11 @@ export function saveClaim(
     }
     localStorage.setItem(key, JSON.stringify({ [participantId]: claim }));
     return true;
+  };
+  try {
+    // Keep the check and write together across tabs where Web Locks are available.
+    const locks = globalThis.navigator?.locks;
+    return locks ? await locks.request(key, save) : save();
   } catch {
     // The submission succeeded. In-memory editing still works until reload.
     return false;
