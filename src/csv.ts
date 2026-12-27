@@ -262,14 +262,17 @@ export function mergeSessionWins(
   participants: readonly Participant[],
   records: readonly DrawRecord[],
 ): Participant[] {
-  const wins = new Map<string, number>();
+  const byId = new Map<string, number>();
+  const byName = new Map<string, number>();
   for (const r of records) {
+    const wins = r.winnerId === undefined ? byName : byId;
     const key = r.winnerId ?? r.winner;
     wins.set(key, (wins.get(key) ?? 0) + 1);
   }
   return participants.map((p) => ({
     ...p,
-    cumulativeWins: Math.max(0, p.cumulativeWins) + (wins.get(p.id) ?? wins.get(p.name) ?? 0),
+    cumulativeWins:
+      Math.max(0, p.cumulativeWins) + (byId.get(p.id) ?? 0) + (byName.get(p.name) ?? 0),
   }));
 }
 
