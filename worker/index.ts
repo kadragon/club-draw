@@ -69,6 +69,8 @@ function readEntries(v: unknown, max: number): Entry[] | null {
     const name = (item as Entry | null)?.name;
     if (typeof id !== "string" || id === "" || id.length > LIMITS.idLength) return null;
     if (typeof name !== "string" || nameError(name) !== null) return null;
+    // D1 cannot round-trip lone UTF-16 surrogates through its UTF-8 text columns.
+    if (/\p{Surrogate}/u.test(id) || /\p{Surrogate}/u.test(name)) return null;
     if (seen.has(id)) return null;
     seen.add(id);
     out.push({ id, name });
