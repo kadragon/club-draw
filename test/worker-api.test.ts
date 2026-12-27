@@ -109,6 +109,27 @@ describe("session creation", () => {
     }
   });
 
+  it("shows the closed form if the operator closes before the roster is read", async () => {
+    const { sessionId, adminToken } = await openSession();
+    const path = `/api/session/${sessionId}`;
+    const view = await clientFetchPick(
+      (url, init) =>
+        worker.fetch(new Request(`http://local${url}`, init), {
+          ...env,
+          DB: {
+            prepare: (sql) => env.DB.prepare(sql),
+            async batch(statements) {
+              const closed = await call("POST", `${path}/close`, undefined, adminToken);
+              expect(closed.status).toBe(200);
+              return env.DB.batch(statements);
+            },
+          },
+        }),
+      sessionId,
+    );
+    expect(view).toEqual({ closed: true, ...roster });
+  });
+
   it("404s an unknown session", async () => {
     expect((await call("GET", "/api/session/nope")).status).toBe(404);
   });

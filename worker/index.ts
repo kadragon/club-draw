@@ -114,11 +114,9 @@ async function createSession(request: Request, env: Env): Promise<Response> {
 }
 
 async function getSession(env: Env, id: string): Promise<Response> {
-  const session = await env.DB.prepare("SELECT closed_at FROM session WHERE id = ?1")
-    .bind(id)
-    .first<SessionRow>();
-  if (!session) return fail(404, "not-found");
-  const [participants, prizes] = await env.DB.batch([
+  // Read the form's availability and contents at the same point in time.
+  const [status, participants, prizes] = await env.DB.batch([
+    env.DB.prepare("SELECT closed_at FROM session WHERE id = ?1").bind(id),
     env.DB.prepare(
       "SELECT participant_id AS id, name FROM session_participant WHERE session_id = ?1 ORDER BY rowid",
     ).bind(id),
@@ -126,8 +124,8 @@ async function getSession(env: Env, id: string): Promise<Response> {
       "SELECT prize_id AS id, name FROM session_prize WHERE session_id = ?1 ORDER BY ord",
     ).bind(id),
   ]);
-  // Every session starts with prizes. Only deletion can remove them between reads.
-  if (prizes!.results.length === 0) return fail(404, "not-found");
+  const session = status!.results[0] as Pick<SessionRow, "closed_at"> | undefined;
+  if (!session) return fail(404, "not-found");
   return json(200, {
     closed: session.closed_at !== null,
     participants: participants!.results,
