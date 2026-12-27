@@ -85,8 +85,38 @@ describe("claim storage", () => {
 describe("participant edit token storage", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("keeps the later confirmed selection when an earlier success arrives last", async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const edit = async (prize: string, delay: Promise<void>) => {
+      const prizeIds = [prize];
+      const result = await submitPicks(
+        async () => {
+          await delay;
+          return Response.json({ claimToken: "t" });
+        },
+        "s",
+        { participantId: "p1", prizeIds, claimToken: "t" },
+      );
+      return saveClaim("s", "p1", { ...result, prizeIds });
+    };
+    const earlier = edit("b", wait);
+    expect(await edit("c", Promise.resolve())).toBe(true);
+    release();
+    expect(await earlier).toBe("stale-edit");
+    expect(loadClaims("s", ROSTER).p1?.prizeIds).toEqual(["c"]);
+  });
+
   it("reports when the device cannot save an accepted submission", () => {
     vi.stubGlobal("localStorage", {
+      getItem: () => null,
       setItem() {
         throw new DOMException("Storage full", "QuotaExceededError");
       },

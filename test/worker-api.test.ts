@@ -635,7 +635,7 @@ describe("participant client round-trip", () => {
     ).rejects.toMatchObject({ code: "already-submitted" });
     expect(
       await clientSubmit(fetchApi, sessionId, { participantId: "p1", prizeIds: ["c"], claimToken }),
-    ).toEqual({ claimToken });
+    ).toEqual({ claimToken, editSequence: expect.any(Number) });
 
     await call("POST", `/api/session/${sessionId}/close`, undefined, adminToken);
     expect((await clientFetchPick(fetchApi, sessionId)).closed).toBe(true);

@@ -17,6 +17,7 @@ export interface PickSession {
 /** What this device remembers about one participant's submission. */
 export interface Claim {
   claimToken: string;
+  editSequence?: number;
   prizeIds: string[];
 }
 
@@ -70,7 +71,13 @@ export function readClaims(raw: string | null): Claims {
     const prizeIds = Array.isArray(c.prizeIds)
       ? c.prizeIds.filter((id): id is string => typeof id === "string")
       : [];
-    out[participantId] = { claimToken: c.claimToken, prizeIds };
+    out[participantId] = {
+      claimToken: c.claimToken,
+      prizeIds,
+      ...(Number.isSafeInteger(c.editSequence) && c.editSequence! > 0
+        ? { editSequence: c.editSequence }
+        : {}),
+    };
   }
   return out;
 }
@@ -100,12 +107,22 @@ export function loadClaims(sessionId: string, participants: readonly Entry[]): C
   return claims;
 }
 
-export function saveClaim(sessionId: string, participantId: string, claim: Claim): boolean {
+export function saveClaim(
+  sessionId: string,
+  participantId: string,
+  claim: Claim,
+): boolean | "stale-edit" {
   try {
-    localStorage.setItem(
-      participantKey(sessionId, participantId),
-      JSON.stringify({ [participantId]: claim }),
-    );
+    const key = participantKey(sessionId, participantId);
+    // Another tab may have confirmed a newer edit while this reply was in flight.
+    const saved = readClaims(localStorage.getItem(key))[participantId];
+    if (
+      saved?.claimToken === claim.claimToken &&
+      (saved.editSequence ?? 0) > (claim.editSequence ?? 0)
+    ) {
+      return "stale-edit";
+    }
+    localStorage.setItem(key, JSON.stringify({ [participantId]: claim }));
     return true;
   } catch {
     // The submission succeeded. In-memory editing still works until reload.
@@ -153,7 +170,7 @@ export async function submitPicks(
   fetchFn: FetchLike,
   id: string,
   submission: { participantId: string; prizeIds: string[]; claimToken?: string },
-): Promise<{ claimToken: string }> {
+): Promise<{ claimToken: string; editSequence?: number }> {
   const key = participantKey(id, submission.participantId);
   const initialClaimToken = submission.claimToken
     ? undefined
@@ -173,7 +190,7 @@ export async function submitPicks(
     });
     if (typeof body.claimToken !== "string") throw new SessionApiError(200, "bad-response");
     pendingClaims.delete(key);
-    return { claimToken: body.claimToken };
+    return { claimToken: body.claimToken, editSequence };
   } catch (err) {
     // Only the matching pending claim can promote this retry to a confirmed edit.
     if (initialClaimToken && err instanceof SessionApiError && err.code === "claim-exists") {
