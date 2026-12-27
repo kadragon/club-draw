@@ -1,4 +1,5 @@
 import { type Entry, nameError } from "./entries.js";
+import { newToken } from "./picks.js";
 import { readPicks } from "./state.js";
 import type { Participant, PicksMap, Prize, SessionRef } from "./types.js";
 
@@ -79,22 +80,33 @@ export const sessionPath = (id: string, tail = "") =>
   `/api/session/${encodeURIComponent(id)}${tail}`;
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
+// The UI rebuilds the payload on every click. Retain the secret for an
+// unconfirmed open in this round only, including a reply lost after commit.
+const defaultRound = {};
+const pendingOpens = new WeakMap<object, { roster: string; token: string }>();
+
 export async function openSession(
   fetchFn: FetchLike,
   payload: SessionPayload,
+  round: object = defaultRound,
 ): Promise<{ sessionId: string; adminToken: string }> {
+  const roster = JSON.stringify(payload);
+  const pending = pendingOpens.get(round);
+  const attempt = pending?.roster === roster ? pending : { roster, token: newToken() };
+  pendingOpens.set(round, attempt);
   const body = await request<{ sessionId?: unknown; adminToken?: unknown }>(
     fetchFn,
     "/api/session",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, openToken: attempt.token }),
     },
   );
   if (typeof body.sessionId !== "string" || typeof body.adminToken !== "string") {
     throw new SessionApiError(200, "bad-response");
   }
+  if (pendingOpens.get(round) === attempt) pendingOpens.delete(round);
   return { sessionId: body.sessionId, adminToken: body.adminToken };
 }
 

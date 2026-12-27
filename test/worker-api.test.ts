@@ -92,6 +92,25 @@ describe("session creation", () => {
     expect(await res.json()).toEqual({ closed: false, ...roster });
   });
 
+  it("does not reopen a closed session or replace its picks on replay", async () => {
+    const create = (openToken: string) => call("POST", "/api/session", { ...roster, openToken });
+    expect((await create("short")).status).toBe(400);
+    const token = "a".repeat(43);
+    const first = await create(token);
+    expect(first.status).toBe(201);
+    const { sessionId, adminToken } = (await first.json()) as Awaited<
+      ReturnType<typeof clientOpen>
+    >;
+    await pick(sessionId, { participantId: "p1", prizeIds: ["a"] });
+    await call("POST", `/api/session/${sessionId}/close`, undefined, adminToken);
+
+    const replay = await create(token);
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ sessionId, adminToken });
+    const snapshot = await call("GET", `/api/session/${sessionId}/snapshot`, undefined, adminToken);
+    expect(await snapshot.json()).toMatchObject({ picks: { a: ["p1"] } });
+  });
+
   it("rejects duplicate participant ids and empty prize lists", async () => {
     const dup = { ...roster, participants: [roster.participants[0], roster.participants[0]] };
     expect((await call("POST", "/api/session", dup)).status).toBe(400);
@@ -348,6 +367,37 @@ describe("session deletion", () => {
     expect((await call("GET", `/api/session/${other.sessionId}`)).status).toBe(200);
   });
 
+  it("recovers a lost open reply and deletes the only copy of the session", async () => {
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const count = () => env.DB.prepare("SELECT COUNT(*) AS n FROM session").first<{ n: number }>();
+    const before = await count();
+    let original!: Awaited<ReturnType<typeof clientOpen>>;
+    await expect(
+      clientOpen(async (url, init) => {
+        const response = await fetchApi(url, init);
+        original = (await response.json()) as typeof original;
+        throw new TypeError("lost reply");
+      }, roster),
+    ).rejects.toMatchObject({ code: "network" });
+
+    const recovered = await clientOpen(fetchApi, structuredClone(roster));
+    expect(await count()).toEqual({ n: before!.n + 1 });
+    expect(recovered).toEqual(original);
+    expect(await clientFetchPick(fetchApi, recovered.sessionId)).toEqual({
+      closed: false,
+      ...roster,
+    });
+    await clientDelete(fetchApi, recovered.sessionId, recovered.adminToken);
+    expect(await rowCounts(original.sessionId)).toEqual([0, 0, 0, 0]);
+    expect(await count()).toEqual(before);
+
+    const next = await clientOpen(fetchApi, roster);
+    expect(next.sessionId).not.toBe(original.sessionId);
+    expect(next.adminToken).not.toBe(original.adminToken);
+    await clientDelete(fetchApi, next.sessionId, next.adminToken);
+  });
+
   it("deletes through src/session.ts and treats an already-deleted session as done", async () => {
     const fetchApi = (url: string, init?: RequestInit) =>
       worker.fetch(new Request(`http://local${url}`, init), env);
@@ -399,7 +449,11 @@ describe("participant client round-trip", () => {
     });
 
     const { claimToken } = await clientSubmit(fetchApi, sessionId, submission);
-    await clientSubmit(fetchApi, sessionId, { ...submission, claimToken, prizeIds: ["b"] });
+    const edit = { ...submission, claimToken, prizeIds: ["b"] };
+    await expect(clientSubmit(loseReply, sessionId, edit)).rejects.toMatchObject({
+      code: "network",
+    });
+    await clientSubmit(fetchApi, sessionId, edit);
     await clientClose(fetchApi, sessionId, adminToken);
     expect((await clientPull(fetchApi, sessionId, adminToken)).picks).toEqual({
       a: [],
@@ -433,6 +487,65 @@ describe("participant client round-trip", () => {
       c: ["p1"],
       d: [],
     });
+  });
+
+  it("keeps a confirmed edit when an earlier edit arrives last", async () => {
+    const { sessionId, adminToken } = await openSession();
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const first = { participantId: "p1", prizeIds: ["a"] };
+    const { claimToken } = await clientSubmit(fetchApi, sessionId, first);
+    const edit = { ...first, claimToken, prizeIds: ["b"] };
+    let delayed!: Request;
+    await expect(
+      clientSubmit(
+        async (url, init) => {
+          delayed = new Request(`http://local${url}`, init);
+          throw new TypeError("connection dropped");
+        },
+        sessionId,
+        edit,
+      ),
+    ).rejects.toMatchObject({ code: "network" });
+
+    await clientSubmit(fetchApi, sessionId, { ...edit, prizeIds: ["c"] });
+    const late = await worker.fetch(delayed, env);
+    await clientClose(fetchApi, sessionId, adminToken);
+    expect((await clientPull(fetchApi, sessionId, adminToken)).picks).toEqual({
+      a: [],
+      b: [],
+      c: ["p1"],
+      d: [],
+    });
+    expect(late.status).toBe(409);
+  });
+
+  it("accepts unsequenced participant edits until a sequenced edit upgrades the claim", async () => {
+    const { sessionId } = await openSession();
+    const old = {
+      participantId: "p1",
+      prizeIds: ["a"],
+      claimStorage: "participant",
+      initialClaimToken: "t",
+    };
+    expect((await pick(sessionId, old)).status).toBe(200);
+    expect(await (await pick(sessionId, old)).json()).toEqual({ error: "claim-exists" });
+    const edit = {
+      participantId: "p1",
+      claimStorage: "participant",
+      claimToken: "t",
+      prizeIds: ["b"],
+    };
+    expect((await pick(sessionId, edit)).status).toBe(200);
+    const ordered = { ...edit, prizeIds: ["c"], editSequence: 9 };
+    expect((await pick(sessionId, ordered)).status).toBe(200);
+    expect((await pick(sessionId, edit)).status).toBe(409);
+    expect((await pick(sessionId, ordered)).status).toBe(409);
+    expect((await pick(sessionId, { ...ordered, editSequence: 10 })).status).toBe(200);
+    expect((await pick(sessionId, { ...ordered, editSequence: 11, claimToken: "x" })).status).toBe(
+      403,
+    );
+    expect((await pick(sessionId, { ...ordered, editSequence: 11.5 })).status).toBe(400);
   });
 
   it("rejects old-tab overwrites only after that participant switches to individual storage", async () => {
