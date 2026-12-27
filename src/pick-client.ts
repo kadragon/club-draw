@@ -91,14 +91,22 @@ function participantKey(sessionId: string, participantId: string): string {
   return `club-draw:claim:${JSON.stringify([sessionId, participantId])}`;
 }
 
+// Older tabs can still store a late response under the original participant key.
+// Once a sequenced edit succeeds the Worker refuses all unsequenced replacements.
+function storedClaim(key: string, id: string): Claim | undefined {
+  const edit = localStorage.getItem(`${key}:edit`);
+  const confirmed = edit && readClaims(edit)[id];
+  if (confirmed) return confirmed;
+  const raw = localStorage.getItem(key);
+  return raw ? readClaims(raw)[id] : undefined;
+}
+
 export function loadClaims(sessionId: string, participants: readonly Entry[]): Claims {
   let claims: Claims = Object.create(null);
   try {
     claims = readClaims(localStorage.getItem(claimKey(sessionId)));
     for (const { id } of participants) {
-      const raw = localStorage.getItem(participantKey(sessionId, id));
-      if (!raw) continue;
-      const claim = readClaims(raw)[id];
+      const claim = storedClaim(participantKey(sessionId, id), id);
       if (claim) claims[id] = claim;
     }
   } catch {
@@ -115,14 +123,15 @@ export async function saveClaim(
   const key = participantKey(sessionId, participantId);
   const save = (): boolean | "stale-edit" => {
     // Another tab may have confirmed a newer edit while this reply was in flight.
-    const saved = readClaims(localStorage.getItem(key))[participantId];
+    const saved = storedClaim(key, participantId);
     if (
       saved?.claimToken === claim.claimToken &&
       (saved.editSequence ?? 0) > (claim.editSequence ?? 0)
     ) {
       return "stale-edit";
     }
-    localStorage.setItem(key, JSON.stringify({ [participantId]: claim }));
+    const target = claim.editSequence === undefined ? key : `${key}:edit`;
+    localStorage.setItem(target, JSON.stringify({ [participantId]: claim }));
     return true;
   };
   try {

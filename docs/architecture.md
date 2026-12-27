@@ -95,6 +95,9 @@ guarded delete. Unsequenced clients can still edit their existing claims until t
 sequenced edit. An identical replay of the latest edit succeeds while the session is open.
 Older or conflicting edits return 409 (`stale-edit`). The participant cache keeps the confirmed
 sequence to detect an older successful response arriving after a newer save in another tab.
+Sequenced edits use the participant key with an `:edit` suffix. Read that key first, then
+the original participant key, then the legacy session cache. Older tabs writing a delayed
+reply to the original key cannot supersede a sequenced edit.
 Where supported, Web Locks serialize the cache read and write per session and participant.
 Without Web Locks the sequence check still covers replies processed one at a time.
 

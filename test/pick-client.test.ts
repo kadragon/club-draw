@@ -84,6 +84,20 @@ describe("claim storage", () => {
 
 describe("participant edit token storage", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("keeps a sequenced edit after an old client stores a delayed success", async () => {
+    const key = 'club-draw:claim:["s","p1"]';
+    const original = { claimToken: "t", prizeIds: ["a"] };
+    const store = new Map([[key, JSON.stringify({ p1: original })]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+    expect(loadClaims("s", ROSTER).p1).toEqual(original);
+    const latest = { ...original, prizeIds: ["c"], editSequence: 2 };
+    expect(await saveClaim("s", "p1", latest)).toBe(true);
+    store.set(key, JSON.stringify({ p1: { ...original, prizeIds: ["b"] } }));
+    expect(loadClaims("s", ROSTER).p1).toEqual(latest);
+  });
   it("serializes another tab's confirmation between reading and writing the cache", async () => {
     const store = new Map<string, string>();
     let queue = Promise.resolve<unknown>(undefined);
