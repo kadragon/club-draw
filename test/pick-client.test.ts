@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   claimKey,
   fetchPickSession,
@@ -83,6 +83,10 @@ describe("claim storage", () => {
 });
 
 describe("participant edit token storage", () => {
+  // Keep host locks out of storage fakes. The interleaving case supplies its own lock manager.
+  beforeEach(() => {
+    vi.stubGlobal("navigator", {});
+  });
   afterEach(() => vi.unstubAllGlobals());
   it("reads a newer confirmed sequence from the original participant key", async () => {
     const store = new Map<string, string>();
