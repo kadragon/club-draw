@@ -1,3 +1,4 @@
+import { UNPAIRED_SURROGATE } from "./entries.js";
 import { normalizeWins } from "./state.js";
 import type { DrawRecord, Participant, Prize } from "./types.js";
 
@@ -29,6 +30,12 @@ export function encodeBackup(state: {
   return btoa(latin1);
 }
 
+function backupName(value: unknown): string {
+  const name = String(value ?? "").trim();
+  if (UNPAIRED_SURROGATE.test(name)) throw new Error("invalid text in backup");
+  return name;
+}
+
 /**
  * Decode a base64 backup token to BackupData.
  * Throws on any malformed input — callers must try/catch.
@@ -53,13 +60,13 @@ export function decodeBackup(token: string): BackupData {
     participants: participants
       .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null)
       .map((p) => ({
-        name: String(p.name ?? "").trim(),
+        name: backupName(p.name),
         cumulativeWins: normalizeWins(Number(p.cumulativeWins)),
       }))
       .filter((p) => p.name !== ""),
     prizes: prizes
       .filter((z): z is Record<string, unknown> => typeof z === "object" && z !== null)
-      .map((z) => ({ name: String(z.name ?? "").trim() }))
+      .map((z) => ({ name: backupName(z.name) }))
       .filter((z) => z.name !== ""),
   };
 }

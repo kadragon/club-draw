@@ -1328,6 +1328,8 @@ els.sessionOpen.addEventListener("click", () => {
     els.sessionMsg.textContent = {
       "no-participants": "참가자를 먼저 추가하세요.",
       "no-prizes": "상품을 먼저 추가하세요.",
+      "invalid-text":
+        "명단이나 상품 정보에 저장할 수 없는 문자가 있습니다. 해당 항목을 다시 입력하세요.",
       "blank-name": "이름이 빈 참가자·상품이 있습니다.",
       "name-too-long": `${NAME_MAX}자를 넘는 이름이 있습니다.`,
     }[built.error];

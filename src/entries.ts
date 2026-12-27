@@ -4,6 +4,9 @@ export interface Entry {
   name: string;
 }
 
+/** Lone UTF-16 surrogates cannot round-trip through UTF-8 storage. */
+export const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
+
 /** Longest participant or prize name a session takes. */
 export const NAME_MAX = 100;
 

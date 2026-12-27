@@ -13,6 +13,12 @@ import {
 import { makeParticipant, makePrize } from "../src/state.js";
 
 describe("buildSessionPayload", () => {
+  it("flags text the Worker cannot store before attempting to open", () => {
+    const bad = { ok: false, error: "invalid-text" };
+    expect(buildSessionPayload([makeParticipant("A\ud800")], [makePrize("B")])).toEqual(bad);
+    expect(buildSessionPayload([makeParticipant("A")], [{ id: "\udc00", name: "B" }])).toEqual(bad);
+    expect(buildSessionPayload([makeParticipant("A")], [makePrize("🎁")]).ok).toBe(true);
+  });
   it("pushes local ids and names only (no carry-over, no draw flags)", () => {
     const p = { ...makeParticipant("김하나", 3), excluded: true };
     const z = { ...makePrize("A"), drawn: true, winnerId: p.id };

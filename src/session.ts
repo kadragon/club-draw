@@ -1,4 +1,4 @@
-import { type Entry, nameError } from "./entries.js";
+import { type Entry, nameError, UNPAIRED_SURROGATE } from "./entries.js";
 import { newToken } from "./picks.js";
 import { readPicks } from "./state.js";
 import type { Participant, PicksMap, Prize, SessionRef } from "./types.js";
@@ -19,7 +19,10 @@ export interface SessionPayload {
 
 export type PayloadResult =
   | { ok: true; payload: SessionPayload }
-  | { ok: false; error: "no-participants" | "no-prizes" | "blank-name" | "name-too-long" };
+  | {
+      ok: false;
+      error: "no-participants" | "no-prizes" | "blank-name" | "name-too-long" | "invalid-text";
+    };
 
 /**
  * The roster and prizes pushed on open, keyed by the LOCAL ids so the pulled picks map
@@ -32,8 +35,10 @@ export function buildSessionPayload(
 ): PayloadResult {
   if (participants.length === 0) return { ok: false, error: "no-participants" };
   if (prizes.length === 0) return { ok: false, error: "no-prizes" };
-  const errors = [...participants, ...prizes].map((e) => nameError(e.name));
-  for (const error of ["blank-name", "name-too-long"] as const) {
+  const errors = [...participants, ...prizes].map(({ id, name }) =>
+    UNPAIRED_SURROGATE.test(id) || UNPAIRED_SURROGATE.test(name) ? "invalid-text" : nameError(name),
+  );
+  for (const error of ["blank-name", "name-too-long", "invalid-text"] as const) {
     if (errors.includes(error)) return { ok: false, error };
   }
   return {

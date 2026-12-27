@@ -134,6 +134,11 @@ describe("decodeBackup — malformed input throws", () => {
     },
   );
 
+  it.each(["participants", "prizes"])("rejects an escaped lone surrogate in %s", (key) => {
+    const token = btoa(JSON.stringify({ [key]: [{ name: "A\ud800" }] }));
+    expect(() => decodeBackup(token)).toThrow();
+  });
+
   it("throws on non-base64 string", () => {
     expect(() => decodeBackup("not-base64!!!")).toThrow();
   });
