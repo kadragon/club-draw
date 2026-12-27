@@ -78,6 +78,29 @@ function pick(sessionId: string, body: Record<string, unknown>): Promise<Respons
 }
 
 describe("session creation", () => {
+  it("recovers the same open after an intervening offline attempt with an extra prize", async () => {
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    let originalId = "";
+    await expect(
+      clientOpen(async (url, init) => {
+        const response = await fetchApi(url, init);
+        originalId = ((await response.json()) as { sessionId: string }).sessionId;
+        throw new TypeError("reply lost");
+      }, roster),
+    ).rejects.toMatchObject({ code: "network" });
+    await expect(
+      clientOpen(
+        async () => {
+          throw new TypeError("offline");
+        },
+        { ...roster, prizes: [...roster.prizes, { id: "extra", name: "Extra" }] },
+      ),
+    ).rejects.toMatchObject({ code: "network" });
+    const recovered = await clientOpen(fetchApi, roster);
+    expect(recovered.sessionId).toBe(originalId);
+    await clientDelete(fetchApi, recovered.sessionId, recovered.adminToken);
+  });
   it("returns an id and token, stores only the token hash, and serves roster in order", async () => {
     const { sessionId, adminToken } = await openSession();
     expect(adminToken.length).toBeGreaterThanOrEqual(40);

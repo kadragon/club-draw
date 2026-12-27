@@ -83,7 +83,8 @@ worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker�
 | `DELETE /api/session/:id` | 운영자 Bearer | 세션·명단·상품·선택 행 일괄 삭제 |
 
 For `POST /api/session`, the operator generates a random `openToken` and keeps it in memory
-until a valid reply. Retrying the same roster and prizes in the same round reuses that secret.
+for each unconfirmed roster and prize list in the current round. Returning to a list after
+an unsuccessful attempt with a different list reuses the original secret.
 It becomes the admin token. The Worker hashes it with the validated payload for a stable public
 ID and returns 201 on creation or 200 on replay. An older client can still omit the token and
 receive fresh server-generated credentials. Reloading the page discards unconfirmed attempts.
