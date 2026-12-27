@@ -98,6 +98,26 @@ describe("session creation", () => {
     expect((await call("POST", "/api/session", { ...roster, prizes: [] })).status).toBe(400);
   });
 
+  it("rejects unpaired surrogates before D1 changes names or ids", async () => {
+    const badName = await call("POST", "/api/session", {
+      ...roster,
+      participants: [{ id: "p1", name: "A\ud800" }],
+    });
+    const badId = await call("POST", "/api/session", {
+      ...roster,
+      prizes: [{ id: "a\udc00", name: "A" }],
+    });
+    expect([badName.status, badId.status]).toEqual([400, 400]);
+    expect(await badName.json()).toEqual({ error: "invalid-participants" });
+    expect(await badId.json()).toEqual({ error: "invalid-prizes" });
+
+    const payload = { ...roster, prizes: [{ id: "🎁", name: "Prize 🎁" }] };
+    const opened = await call("POST", "/api/session", payload);
+    const { sessionId } = (await opened.json()) as { sessionId: string };
+    const view = await call("GET", `/api/session/${sessionId}`);
+    expect(await view.json()).toEqual({ closed: false, ...payload });
+  });
+
   it("takes a 100-character name and rejects a longer or blank one", async () => {
     const open = (name: string) =>
       call("POST", "/api/session", { ...roster, participants: [{ id: "p1", name }] });
@@ -207,6 +227,24 @@ describe("operator endpoints", () => {
       401,
     );
     expect((await call("GET", `/api/session/${sessionId}/snapshot`)).status).toBe(401);
+  });
+
+  it("includes every accepted prize id in the closed snapshot", async () => {
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const prizeId = "__proto__";
+    const { sessionId, adminToken } = await clientOpen(fetchApi, {
+      ...roster,
+      prizes: [
+        { id: prizeId, name: "A" },
+        { id: "b", name: "B" },
+      ],
+    });
+    await clientSubmit(fetchApi, sessionId, { participantId: "p1", prizeIds: [prizeId] });
+    await clientClose(fetchApi, sessionId, adminToken);
+
+    const res = await call("GET", `/api/session/${sessionId}/snapshot`, undefined, adminToken);
+    expect(await res.json()).toMatchObject({ picks: { [prizeId]: ["p1"], b: [] } });
   });
 
   it("refuse a snapshot while open, then return the picks map after close", async () => {
