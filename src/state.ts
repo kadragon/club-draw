@@ -227,14 +227,22 @@ function clampInt(v: number, lo: number, hi: number, fallback: number): number {
 }
 
 /**
- * Save the whole state of this tab; false when it could not be stored. Every tab overwrites
+ * Save one changed setting or the whole state of this tab. Every tab overwrites
  * the same entry, so a session handle, the only copy of its operator token, also gets a key
  * of its own: this tab's one, and one that is found in the entry. A handle that is meant to
  * go is dropped with {@link dropHandle} before the save, and one whose session the server
  * deleted is never stored.
  */
-export function saveState(state: AppState): boolean {
+export function saveState(state: AppState, setting?: keyof Settings): boolean {
   try {
+    if (setting) {
+      // A settings edit must not roll back another tab's draw or offline snapshot.
+      const raw = localStorage.getItem(KEY);
+      const latest = raw === null ? defaultState() : JSON.parse(raw);
+      latest.settings = { ...latest.settings, [setting]: state.settings[setting] };
+      localStorage.setItem(KEY, JSON.stringify(latest));
+      return true;
+    }
     const stored = readState();
     // One try for all writes: when a handle has no room, the entry must not be overwritten.
     if (stored.session && stored.session.id !== state.session?.id) writeRound(stored);

@@ -791,6 +791,23 @@ describe("loadState — draw method", () => {
   });
 });
 
+it("a setting change in an older tab preserves the latest draw and other settings", () => {
+  const round = defaultState();
+  round.participants = [p("a"), p("b")];
+  round.prizes = [{ id: "z", name: "gift" }];
+  saveState(round);
+  const stale = loadState();
+
+  round.settings.spinMs = 2000;
+  recordWin(round, "a", "z", "2026-12-27T00:00:00.000Z");
+  saveState(round);
+
+  stale.settings.sound = false;
+  expect(saveState(stale, "sound")).toBe(true);
+  expect(loadState()).toEqual({ ...round, settings: { ...round.settings, sound: false } });
+  expect(stale.records).toEqual([]);
+});
+
 describe("recordWin", () => {
   const AT = "2026-09-22T00:00:00.000Z";
 
