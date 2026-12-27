@@ -1,15 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { saveClaim } from "../src/pick-client.js";
+import { stubClaimStorage } from "./claim-storage.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
 it("shows another tab's newer confirmed picks when this tab learns the session closed", async () => {
   vi.stubGlobal("navigator", {});
-  const storage = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => storage.set(key, value),
-  });
+  stubClaimStorage();
   const who = { id: "p", name: "Test" };
   let submit!: () => void;
   const closed = { hidden: true };

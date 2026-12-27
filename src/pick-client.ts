@@ -91,11 +91,38 @@ function participantKey(sessionId: string, participantId: string): string {
   return `club-draw:claim:${JSON.stringify([sessionId, participantId])}`;
 }
 
+// Index once per roster load. Without Web Locks each sequence owns its key,
+// so a delayed writer cannot replace a higher sequence between check and write.
+function editKeys(): Map<string, string[]> {
+  const keys = new Map<string, string[]>();
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith("club-draw:claim:")) continue;
+    const split = key.lastIndexOf(":edit:");
+    if (split < 0) continue;
+    const participant = key.slice(0, split);
+    const edits = keys.get(participant) ?? [];
+    edits.push(key);
+    keys.set(participant, edits);
+  }
+  return keys;
+}
+
 // Older tabs can still store a late response under the original participant key.
 // Once a sequenced edit succeeds the Worker refuses all unsequenced replacements.
-function storedClaim(key: string, id: string): Claim | undefined {
+function storedClaim(key: string, id: string, edits: readonly string[] = []): Claim | undefined {
   const edit = localStorage.getItem(`${key}:edit`);
-  const confirmed = edit ? readClaims(edit)[id] : undefined;
+  let confirmed = edit ? readClaims(edit)[id] : undefined;
+  for (const version of edits) {
+    const claim = readClaims(localStorage.getItem(version))[id];
+    if (
+      claim?.editSequence &&
+      version === `${key}:edit:${claim.editSequence}` &&
+      claim.editSequence > (confirmed?.editSequence ?? 0)
+    ) {
+      confirmed = claim;
+    }
+  }
   const raw = localStorage.getItem(key);
   const original = raw ? readClaims(raw)[id] : undefined;
   if (!confirmed) return original;
@@ -109,8 +136,10 @@ export function loadClaims(sessionId: string, participants: readonly Entry[]): C
   let claims: Claims = Object.create(null);
   try {
     claims = readClaims(localStorage.getItem(claimKey(sessionId)));
+    const edits = editKeys();
     for (const { id } of participants) {
-      const claim = storedClaim(participantKey(sessionId, id), id);
+      const key = participantKey(sessionId, id);
+      const claim = storedClaim(key, id, edits.get(key));
       if (claim) claims[id] = claim;
     }
   } catch {
@@ -125,23 +154,35 @@ export async function saveClaim(
   claim: Claim,
 ): Promise<boolean | "stale-edit"> {
   const key = participantKey(sessionId, participantId);
-  const save = (): boolean | "stale-edit" => {
+  const save = (locked: boolean): boolean | "stale-edit" => {
     // Another tab may have confirmed a newer edit while this reply was in flight.
-    const saved = storedClaim(key, participantId);
+    const saved = storedClaim(key, participantId, editKeys().get(key));
     if (
       saved?.claimToken === claim.claimToken &&
       (saved.editSequence ?? 0) > (claim.editSequence ?? 0)
     ) {
       return "stale-edit";
     }
-    const target = claim.editSequence === undefined ? key : `${key}:edit`;
-    localStorage.setItem(target, JSON.stringify({ [participantId]: claim }));
-    return true;
+    const value = JSON.stringify({ [participantId]: claim });
+    if (claim.editSequence === undefined || locked) {
+      localStorage.setItem(claim.editSequence === undefined ? key : `${key}:edit`, value);
+      return true;
+    }
+    const prefix = `${key}:edit:`;
+    localStorage.setItem(prefix + claim.editSequence, value);
+    // Recheck after writing. Only remove lower sequences, even if another tab
+    // publishes a newer edit during cleanup.
+    const edits = editKeys().get(key) ?? [];
+    const latest = storedClaim(key, participantId, edits)?.editSequence ?? claim.editSequence;
+    for (const version of edits) {
+      if (Number(version.slice(prefix.length)) < latest) localStorage.removeItem(version);
+    }
+    return latest > claim.editSequence ? "stale-edit" : true;
   };
   try {
     // Keep the check and write together across tabs where Web Locks are available.
     const locks = globalThis.navigator?.locks;
-    return locks ? await locks.request(key, save) : save();
+    return locks ? await locks.request(key, () => save(true)) : save(false);
   } catch {
     // The submission succeeded. In-memory editing still works until reload.
     return false;

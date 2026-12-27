@@ -11,6 +11,7 @@ import {
   withClaim,
 } from "../src/pick-client.js";
 import { SessionApiError } from "../src/session.js";
+import { stubClaimStorage } from "./claim-storage.js";
 
 const ROSTER = [
   { id: "p1", name: "김하나" },
@@ -89,11 +90,7 @@ describe("participant edit token storage", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
   it("reads a newer confirmed sequence from the original participant key", async () => {
-    const store = new Map<string, string>();
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => store.set(key, value),
-    });
+    const store = stubClaimStorage();
     const claim = { claimToken: "t", prizeIds: ["b"], editSequence: 2 };
     await saveClaim("s", "p1", claim);
     const newer = { ...claim, prizeIds: ["c"], editSequence: 3 };
@@ -104,52 +101,64 @@ describe("participant edit token storage", () => {
     const key = 'club-draw:claim:["s","p1"]';
     const original = { claimToken: "t", prizeIds: ["a"] };
     const store = new Map([[key, JSON.stringify({ p1: original })]]);
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => store.set(key, value),
-    });
+    stubClaimStorage(store);
     expect(loadClaims("s", ROSTER).p1).toEqual(original);
     const latest = { ...original, prizeIds: ["c"], editSequence: 2 };
     expect(await saveClaim("s", "p1", latest)).toBe(true);
     store.set(key, JSON.stringify({ p1: { ...original, prizeIds: ["b"] } }));
     expect(loadClaims("s", ROSTER).p1).toEqual(latest);
   });
-  it("serializes another tab's confirmation between reading and writing the cache", async () => {
+  it.each([false, true])("keeps the newest overlapping save (Web Locks: %s)", async (locks) => {
     const store = new Map<string, string>();
     let queue = Promise.resolve<unknown>(undefined);
-    vi.stubGlobal("navigator", {
-      locks: {
-        request(_name: string, action: () => unknown) {
-          queue = queue.then(action);
-          return queue;
-        },
-      },
+    const request = vi.fn((_name: string, action: () => unknown) => {
+      queue = queue.then(action);
+      return queue;
     });
+    if (locks) vi.stubGlobal("navigator", { locks: { request } });
     const confirm = (prize: string, editSequence: number) =>
       saveClaim("s", "p1", { claimToken: "t", prizeIds: [prize], editSequence });
     let later: unknown;
     let interleave = true;
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem(key: string, value: string) {
-        if (interleave) {
-          interleave = false;
-          later = confirm("c", 2);
-        }
-        store.set(key, value);
-      },
+    stubClaimStorage(store, () => {
+      if (interleave) {
+        interleave = false;
+        later = confirm("c", 2);
+      }
     });
-    await confirm("b", 1);
-    await later;
+    const earlier = await confirm("b", 1);
+    expect(await later).toBe(true);
     expect(loadClaims("s", ROSTER).p1?.prizeIds).toEqual(["c"]);
+    if (locks) {
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(earlier).toBe(true);
+    } else {
+      expect(earlier).toBe("stale-edit");
+    }
+    expect(store.size).toBe(1);
+  });
+
+  it("compacts only superseded edits and reads across changes in Web Locks support", async () => {
+    const first = { claimToken: "t", prizeIds: ["a"], editSequence: 1 };
+    const store = stubClaimStorage(
+      new Map([['club-draw:claim:["s","p1"]:edit', JSON.stringify({ p1: first })]]),
+    );
+    expect(loadClaims("s", ROSTER).p1).toEqual(first);
+    const other = { ...first, claimToken: "other" };
+    await saveClaim("s", "p2", other);
+    const latest = { ...first, prizeIds: ["c"], editSequence: 3 };
+    await saveClaim("s", "p1", { ...first, editSequence: 2 });
+    await saveClaim("s", "p1", latest);
+    expect(store.size).toBe(3);
+    vi.stubGlobal("navigator", {
+      locks: { request: (_key: string, save: () => unknown) => save() },
+    });
+    expect(await saveClaim("s", "p1", first)).toBe("stale-edit");
+    expect(loadClaims("s", ROSTER)).toEqual({ p1: latest, p2: other });
   });
 
   it("keeps the later confirmed selection when an earlier success arrives last", async () => {
-    const store = new Map<string, string>();
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => store.set(key, value),
-    });
+    stubClaimStorage();
     let release!: () => void;
     const wait = new Promise<void>((resolve) => {
       release = resolve;
@@ -178,11 +187,7 @@ describe("participant edit token storage", () => {
       { id: "constructor", name: "A" },
       { id: "__proto__", name: "B" },
     ];
-    const store = new Map<string, string>();
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => store.set(key, value),
-    });
+    stubClaimStorage();
     expect(loadClaims("s", roster)[roster[0]!.id]).toBeUndefined();
     const claim = { claimToken: "t", prizeIds: ["a"] };
     await saveClaim("s", "__proto__", claim);
@@ -194,14 +199,16 @@ describe("participant edit token storage", () => {
   });
 
   it("reports when the device cannot save an accepted submission", async () => {
-    vi.stubGlobal("localStorage", {
-      getItem: () => null,
-      setItem() {
-        throw new DOMException("Storage full", "QuotaExceededError");
-      },
+    const claim = { claimToken: "ta", prizeIds: ["a"] };
+    const store = stubClaimStorage();
+    const previous = { ...claim, editSequence: 1 };
+    await saveClaim("s", "p1", previous);
+    stubClaimStorage(store, () => {
+      throw new DOMException("Storage full", "QuotaExceededError");
     });
-
-    expect(await saveClaim("s", "p1", { claimToken: "ta", prizeIds: ["a"] })).toBe(false);
+    expect(await saveClaim("s", "p2", claim)).toBe(false);
+    expect(await saveClaim("s", "p1", { ...claim, editSequence: 2 })).toBe(false);
+    expect(loadClaims("s", ROSTER)).toEqual({ p1: previous });
   });
 
   it("keeps each submission and gives edits precedence over legacy picks in its session", async () => {
@@ -210,10 +217,7 @@ describe("participant edit token storage", () => {
     const edited = { ...a, prizeIds: ["c"] };
     const legacy = JSON.stringify({ p1: a });
     const store = new Map([["club-draw:pick:s", legacy]]);
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => store.set(key, value),
-    });
+    stubClaimStorage(store);
 
     expect(loadClaims("s", ROSTER)).toEqual({ p1: a });
     expect(await saveClaim("s", "p1", edited)).toBe(true);
