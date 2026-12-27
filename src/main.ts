@@ -1328,6 +1328,8 @@ els.sessionOpen.addEventListener("click", () => {
     els.sessionMsg.textContent = {
       "no-participants": "참가자를 먼저 추가하세요.",
       "no-prizes": "상품을 먼저 추가하세요.",
+      "invalid-text":
+        "명단이나 상품 정보에 저장할 수 없는 문자가 있습니다. 해당 항목을 다시 입력하세요.",
       "blank-name": "이름이 빈 참가자·상품이 있습니다.",
       "name-too-long": `${NAME_MAX}자를 넘는 이름이 있습니다.`,
     }[built.error];
@@ -1344,7 +1346,7 @@ els.sessionOpen.addEventListener("click", () => {
         persist();
         renderSession();
       },
-      release: forgetDeleted,
+      release: (session) => forgetDeleted(session, state),
     });
     if (outcome !== "opened") {
       els.sessionMsg.textContent =
@@ -1390,7 +1392,7 @@ els.sessionDelete.addEventListener("click", async () => {
       return;
     }
     // Before the save, which would keep a stored handle this tab no longer holds.
-    forgetDeleted(s);
+    forgetDeleted(s, state);
     if (outcome === "stale") return;
     // A delete-only handle is not part of this round, so there is no round change to save.
     if (!s.deleteOnly) persist();
@@ -1495,7 +1497,7 @@ function startNewRound(end: () => void) {
   const dropped = state.session;
   end();
   // The operator confirmed that this token goes; the save below would keep it otherwise.
-  if (dropped) dropHandle(dropped);
+  if (dropped) dropHandle(dropped, state);
   els.sessionMsg.textContent = "";
   ladderRun = null;
   els.overlay.hidden = true;
@@ -1520,13 +1522,23 @@ els.resetSession.addEventListener("click", async () => {
 });
 
 // ── Backup / Restore ─────────────────────────────────────────────────────────
-els.backupDownload.addEventListener("click", () =>
-  downloadText(backupFilename(new Date()), encodeBackup(state)),
-);
-els.backupShow.addEventListener("click", () => {
-  els.restoreText.value = encodeBackup(state);
-  els.restoreText.scrollIntoView({ behavior: "smooth", block: "nearest" });
-});
+function exportBackup(download: boolean) {
+  let token: string;
+  try {
+    token = encodeBackup(state);
+  } catch {
+    els.status.textContent =
+      "백업을 만들 수 없습니다. 참가자와 상품 이름에 잘못된 문자가 있는지 확인하세요.";
+    return;
+  }
+  if (download) downloadText(backupFilename(new Date()), token);
+  else {
+    els.restoreText.value = token;
+    els.restoreText.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+}
+els.backupDownload.addEventListener("click", () => exportBackup(true));
+els.backupShow.addEventListener("click", () => exportBackup(false));
 
 async function applyRestore(token: string) {
   if (spinLocked()) return;

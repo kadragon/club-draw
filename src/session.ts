@@ -1,4 +1,4 @@
-import { type Entry, nameError } from "./entries.js";
+import { type Entry, nameError, UNPAIRED_SURROGATE } from "./entries.js";
 import { newToken } from "./picks.js";
 import { readPicks } from "./state.js";
 import type { Participant, PicksMap, Prize, SessionRef } from "./types.js";
@@ -19,7 +19,10 @@ export interface SessionPayload {
 
 export type PayloadResult =
   | { ok: true; payload: SessionPayload }
-  | { ok: false; error: "no-participants" | "no-prizes" | "blank-name" | "name-too-long" };
+  | {
+      ok: false;
+      error: "no-participants" | "no-prizes" | "blank-name" | "name-too-long" | "invalid-text";
+    };
 
 /**
  * The roster and prizes pushed on open, keyed by the LOCAL ids so the pulled picks map
@@ -32,8 +35,10 @@ export function buildSessionPayload(
 ): PayloadResult {
   if (participants.length === 0) return { ok: false, error: "no-participants" };
   if (prizes.length === 0) return { ok: false, error: "no-prizes" };
-  const errors = [...participants, ...prizes].map((e) => nameError(e.name));
-  for (const error of ["blank-name", "name-too-long"] as const) {
+  const errors = [...participants, ...prizes].map(({ id, name }) =>
+    UNPAIRED_SURROGATE.test(id) || UNPAIRED_SURROGATE.test(name) ? "invalid-text" : nameError(name),
+  );
+  for (const error of ["blank-name", "name-too-long", "invalid-text"] as const) {
     if (errors.includes(error)) return { ok: false, error };
   }
   return {
@@ -83,7 +88,7 @@ const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 // The UI rebuilds the payload on every click. Retain the secret for an
 // unconfirmed open in this round only, including a reply lost after commit.
 const defaultRound = {};
-const pendingOpens = new WeakMap<object, { roster: string; token: string }>();
+const pendingOpens = new WeakMap<object, Map<string, string>>();
 
 export async function openSession(
   fetchFn: FetchLike,
@@ -91,22 +96,24 @@ export async function openSession(
   round: object = defaultRound,
 ): Promise<{ sessionId: string; adminToken: string }> {
   const roster = JSON.stringify(payload);
-  const pending = pendingOpens.get(round);
-  const attempt = pending?.roster === roster ? pending : { roster, token: newToken() };
-  pendingOpens.set(round, attempt);
+  // Trying a different list offline must not forget a previous unconfirmed open.
+  const pending = pendingOpens.get(round) ?? new Map<string, string>();
+  pendingOpens.set(round, pending);
+  const openToken = pending.get(roster) ?? newToken();
+  pending.set(roster, openToken);
   const body = await request<{ sessionId?: unknown; adminToken?: unknown }>(
     fetchFn,
     "/api/session",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, openToken: attempt.token }),
+      body: JSON.stringify({ ...payload, openToken }),
     },
   );
   if (typeof body.sessionId !== "string" || typeof body.adminToken !== "string") {
     throw new SessionApiError(200, "bad-response");
   }
-  if (pendingOpens.get(round) === attempt) pendingOpens.delete(round);
+  if (pending.get(roster) === openToken) pending.delete(roster);
   return { sessionId: body.sessionId, adminToken: body.adminToken };
 }
 

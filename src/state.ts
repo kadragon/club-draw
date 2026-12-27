@@ -165,8 +165,7 @@ export function loadState(): AppState {
 // null marks a stale pool whose fallback expired before the next snapshot was available.
 const offline = new WeakMap<PicksMap, { id: string; picks: PicksMap } | null>();
 
-function storedRound(): Record<string, unknown> | null {
-  const raw = localStorage.getItem(KEY);
+function storedRound(raw: string | null): Record<string, unknown> | null {
   if (!raw) return null;
   try {
     const data: unknown = JSON.parse(raw);
@@ -176,10 +175,11 @@ function storedRound(): Record<string, unknown> | null {
   }
 }
 
-function readState(): AppState {
+function readState(raw?: string | null): AppState {
   const base = defaultState();
   try {
-    const data = storedRound();
+    if (raw === undefined) raw = localStorage.getItem(KEY);
+    const data = storedRound(raw);
     if (!data) return base;
 
     const participants = Array.isArray(data.participants)
@@ -217,7 +217,7 @@ function readState(): AppState {
     if (typeof data.offlineSessionId === "string") {
       offline.set(picks, { id: data.offlineSessionId, picks });
     }
-    return {
+    const state = {
       participants,
       prizes,
       settings,
@@ -225,6 +225,8 @@ function readState(): AppState {
       picks,
       session: liveSession(readSession(data.session)),
     };
+    if (raw) savedRounds.set(state, { raw, retry: false });
+    return state;
   } catch {
     return base;
   }
@@ -235,6 +237,10 @@ function clampInt(v: number, lo: number, hi: number, fallback: number): number {
   return Math.min(hi, Math.max(lo, Math.round(v)));
 }
 
+// Retry only from this tab's own last load or save. Another tab may have advanced
+// the round either before or after the failed write.
+const savedRounds = new WeakMap<AppState, { raw: string; retry: boolean }>();
+
 /**
  * Save one changed setting or the whole state of this tab. Every tab overwrites
  * the same entry, so a session handle, the only copy of its operator token, also gets a key
@@ -244,18 +250,24 @@ function clampInt(v: number, lo: number, hi: number, fallback: number): number {
  */
 export function saveState(state: AppState, setting?: keyof Settings): boolean {
   try {
-    if (setting) {
+    const raw = localStorage.getItem(KEY);
+    const saved = savedRounds.get(state);
+    const currentSave = saved?.raw === raw ? saved : undefined;
+    if (setting && !currentSave?.retry) {
       // A settings edit must not roll back another tab's draw or offline snapshot.
-      const latest = storedRound();
+      const latest = storedRound(raw);
       if (latest) {
         const settings = isObj(latest.settings) ? latest.settings : {};
         latest.settings = { ...settings, [setting]: state.settings[setting] };
-        localStorage.setItem(KEY, JSON.stringify(latest));
+        const updated = JSON.stringify(latest);
+        localStorage.setItem(KEY, updated);
+        if (currentSave) currentSave.raw = updated;
         return true;
       }
       // No usable round to patch. Recover this tab's data with a full save.
     }
-    const stored = readState();
+    if (currentSave) currentSave.retry = true;
+    const stored = readState(raw);
     // One try for all writes: when a handle has no room, the entry must not be overwritten.
     if (stored.session && stored.session.id !== state.session?.id) writeRound(stored);
     const { picksExpired, ...kept } = state;
@@ -271,7 +283,9 @@ export function saveState(state: AppState, setting?: keyof Settings): boolean {
     }
     const snapshot = offlineSnapshot(current, stored);
     if (snapshot) current.picks = snapshot.picks;
-    localStorage.setItem(KEY, JSON.stringify({ ...current, offlineSessionId: snapshot?.id }));
+    const updated = JSON.stringify({ ...current, offlineSessionId: snapshot?.id });
+    localStorage.setItem(KEY, updated);
+    savedRounds.set(state, { raw: updated, retry: false });
     return true;
   } catch {
     // storage full / unavailable — non-fatal for an in-memory session.
@@ -342,13 +356,17 @@ export function saveLeftHandle(session: SessionRef): void {
  * written only when it holds this handle too; another tab's session stays there. A tab that
  * still runs this session stores it again; for a deleted one see {@link forgetDeleted}.
  */
-export function dropHandle(session: SessionRef): void {
+export function dropHandle(session: SessionRef, owner?: AppState): void {
   try {
     localStorage.removeItem(HANDLE_PREFIX + session.id);
     const stored = readState();
     if (stored.session?.id !== session.id) return;
     const offlineSessionId = stored.session.deleteOnly ? offline.get(stored.picks)?.id : session.id;
-    localStorage.setItem(KEY, JSON.stringify({ ...stored, session: null, offlineSessionId }));
+    const updated = JSON.stringify({ ...stored, session: null, offlineSessionId });
+    localStorage.setItem(KEY, updated);
+    // The reset or restore will save next. Advance only the tab that made this write.
+    const saved = owner && savedRounds.get(owner);
+    if (saved && saved.raw === savedRounds.get(stored)?.raw) saved.raw = updated;
   } catch {
     // storage unavailable — nothing was stored either.
   }
@@ -359,8 +377,8 @@ export function dropHandle(session: SessionRef): void {
  * copy, in the memory of another tab or stored by it, count as no session. Marks stay, since
  * no tab can tell when the last copy is gone; ids are never reused.
  */
-export function forgetDeleted(session: SessionRef): void {
-  dropHandle(session); // first: it frees the room for the mark
+export function forgetDeleted(session: SessionRef, owner?: AppState): void {
+  dropHandle(session, owner); // first: it frees the room for the mark
   try {
     localStorage.setItem(DELETED_PREFIX + session.id, "");
   } catch {

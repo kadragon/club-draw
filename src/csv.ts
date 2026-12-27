@@ -1,3 +1,4 @@
+import { UNPAIRED_SURROGATE } from "./entries.js";
 import { normalizeWins } from "./state.js";
 import type { DrawRecord, Participant, Prize } from "./types.js";
 
@@ -18,6 +19,9 @@ export function encodeBackup(state: {
   participants: readonly Participant[];
   prizes: readonly Prize[];
 }): string {
+  if ([...state.participants, ...state.prizes].some(({ name }) => UNPAIRED_SURROGATE.test(name))) {
+    throw new Error("invalid text in backup");
+  }
   const payload: BackupData = {
     participants: state.participants.map(({ name, cumulativeWins }) => ({ name, cumulativeWins })),
     prizes: state.prizes.map(({ name }) => ({ name })),
@@ -27,6 +31,12 @@ export function encodeBackup(state: {
   // Array.from mapper avoids O(n²) string concatenation and spread-induced stack overflow
   const latin1 = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
   return btoa(latin1);
+}
+
+function backupName(value: unknown): string {
+  const name = String(value ?? "").trim();
+  if (UNPAIRED_SURROGATE.test(name)) throw new Error("invalid text in backup");
+  return name;
 }
 
 /**
@@ -53,13 +63,13 @@ export function decodeBackup(token: string): BackupData {
     participants: participants
       .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null)
       .map((p) => ({
-        name: String(p.name ?? "").trim(),
+        name: backupName(p.name),
         cumulativeWins: normalizeWins(Number(p.cumulativeWins)),
       }))
       .filter((p) => p.name !== ""),
     prizes: prizes
       .filter((z): z is Record<string, unknown> => typeof z === "object" && z !== null)
-      .map((z) => ({ name: String(z.name ?? "").trim() }))
+      .map((z) => ({ name: backupName(z.name) }))
       .filter((z) => z.name !== ""),
   };
 }

@@ -175,9 +175,10 @@ async function submit(): Promise<void> {
       prizeIds,
       ...(claimToken ? { claimToken } : {}),
     });
-    const claim = { claimToken: res.claimToken, prizeIds };
+    const claim = { ...res, prizeIds };
+    const saved = await saveClaim(sessionId, who.id, claim);
+    if (saved === "stale-edit") throw new SessionApiError(409, saved);
     claims = withClaim(claims, who.id, claim);
-    const saved = saveClaim(sessionId, who.id, claim);
     const confirmation = claimToken ? "수정했습니다." : "제출했습니다.";
     if (saved) {
       el.msg.textContent = claimToken
@@ -187,7 +188,18 @@ async function submit(): Promise<void> {
       el.msg.textContent = `${confirmation} 이 기기에 저장하지 못했습니다. 마감 전에 다시 수정하려면 새로고침하지 말고 이 탭을 열어 두세요.`;
     }
   } catch (err) {
-    if (err instanceof SessionApiError && err.code === "session-closed") showClosed();
+    if (
+      err instanceof SessionApiError &&
+      (err.code === "stale-edit" || err.code === "session-closed")
+    ) {
+      const latest = loadClaims(sessionId, [who])[who.id];
+      const current = claims[who.id];
+      if (latest && (!current || (latest.editSequence ?? 0) > (current.editSequence ?? 0))) {
+        claims = withClaim(claims, who.id, latest);
+        if (err.code === "stale-edit") choose(who);
+      }
+      if (err.code === "session-closed") showClosed();
+    }
     el.msg.textContent = pickErrorMessage(err);
   } finally {
     busy = false;

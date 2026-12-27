@@ -843,6 +843,44 @@ it.each([null, "{bad", "null", "[]"])(
   },
 );
 
+it.each(["none", "before", "after"])(
+  "retries a failed draw only on the same stored round (other save: %s)",
+  (otherSave) => {
+    const live = defaultState();
+    live.participants = [p("a"), p("b")];
+    live.prizes = [{ id: "z", name: "gift" }];
+    saveState(live);
+    const other = loadState();
+    recordWin(other, "b", "z", "2026-12-27T00:00:01.000Z");
+    if (otherSave === "before") saveState(other);
+    recordWin(live, "a", "z", "2026-12-27T00:00:00.000Z");
+    const { setItem } = localStorage;
+    localStorage.setItem = () => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    };
+    expect(saveState(live)).toBe(false);
+    localStorage.setItem = setItem;
+    if (otherSave === "after") saveState(other);
+    live.settings.sound = false;
+    expect(saveState(live, "sound")).toBe(true);
+    const expected = otherSave === "none" ? live : other;
+    expect(loadState()).toEqual({ ...expected, settings: live.settings });
+  },
+);
+
+it("falls back after reset clears the snapshot for an inherited prize key", () => {
+  const state = defaultState();
+  state.settings.mode = "preference";
+  state.participants = [p("a"), p("b")];
+  state.prizes = [{ id: "__proto__", name: "gift" }];
+  state.picks = { ["__proto__"]: ["a"] };
+  resetSessionState(state);
+  expect(candidatesFor(state.participants, state.settings.mode, state.picks, "__proto__")).toEqual({
+    candidates: state.participants,
+    fellBack: true,
+  });
+});
+
 describe("recordWin", () => {
   const AT = "2026-09-22T00:00:00.000Z";
 
@@ -876,4 +914,23 @@ describe("recordWin", () => {
     expect(s.prizes[0]!.drawn).toBeUndefined();
     expect(s.records).toEqual([]);
   });
+});
+
+it("retries a failed restore after this tab drops its own session handle", () => {
+  const live = defaultState();
+  live.participants = [p("a")];
+  const session = { id: "s", adminToken: "t", closedAt: null };
+  live.session = session;
+  saveState(live);
+  applyBackupData(live, { participants: [{ name: "Restored", cumulativeWins: 2 }], prizes: [] });
+  dropHandle(session, live);
+  const { setItem } = localStorage;
+  localStorage.setItem = () => {
+    throw new Error("quota");
+  };
+  expect(saveState(live)).toBe(false);
+  localStorage.setItem = setItem;
+  live.settings.sound = false;
+  expect(saveState(live, "sound")).toBe(true);
+  expect(loadState()).toEqual(live);
 });

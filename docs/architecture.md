@@ -83,7 +83,8 @@ worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker�
 | `DELETE /api/session/:id` | 운영자 Bearer | 세션·명단·상품·선택 행 일괄 삭제 |
 
 For `POST /api/session`, the operator generates a random `openToken` and keeps it in memory
-until a valid reply. Retrying the same roster and prizes in the same round reuses that secret.
+for each unconfirmed roster and prize list in the current round. Returning to a list after
+an unsuccessful attempt with a different list reuses the original secret.
 It becomes the admin token. The Worker hashes it with the validated payload for a stable public
 ID and returns 201 on creation or 200 on replay. An older client can still omit the token and
 receive fresh server-generated credentials. Reloading the page discards unconfirmed attempts.
@@ -91,16 +92,29 @@ receive fresh server-generated credentials. Reloading the page discards unconfir
 Participant edits reserve an increasing `editSequence` before sending. The Worker stores
 `participant:<digest>:<sequence>` in `pick.claim_hash` and checks the sequence inside the
 guarded delete. Unsequenced clients can still edit their existing claims until the first
-sequenced edit. After that, stale or unsequenced edits return 409 (`stale-edit`).
+sequenced edit. An identical replay of the latest edit succeeds while the session is open.
+Older or conflicting edits return 409 (`stale-edit`). The participant cache keeps the confirmed
+sequence to detect an older successful response arriving after a newer save in another tab.
+Clients that save the sequence send `editCache: true` on edits. The Worker appends `:edit`
+after the sequence and refuses subsequent writes from clients unable to update that cache.
+The browser uses the participant key with an `:edit` suffix. It also checks the original
+participant key for a higher confirmed sequence with the same claim, then falls back to
+the legacy session cache. A delayed reply without a sequence cannot replace a confirmed edit.
+Where supported, Web Locks serialize the cache read and write per session and participant.
+Without Web Locks the sequence check still covers replies processed one at a time.
 
 토큰은 평문 저장하지 않는다 — D1엔 SHA-256 hex만. 운영자 토큰은 운영자 localStorage의
-`state.session.adminToken`에만 있다. 탭마다 `club-draw:v1` 전체를 덮어쓰므로, `saveState`는 자기 세션 핸들과 그 자리에
+`state.session.adminToken`에만 있다. 추첨 내용을 저장할 때는 `club-draw:v1` 전체를 덮어쓰므로, `saveState`는 자기 세션 핸들과 그 자리에
 있던 다른 탭의 핸들을 먼저 세션별 키 `club-draw:left:{sessionId}`에 명단·상품 id, picks와 함께 적는다.
 삭제 전용 핸들도 같은 키에 둔다. 저장된 핸들을 지우는 곳은 `dropHandle`(id가 같을 때만) 하나이며, 세션 삭제·초기화·복원은 저장
 **전에** 이것을 부른다. 서버에서 삭제한 세션은 `forgetDeleted`가 `club-draw:deleted:{sessionId}` 표시까지 남긴다.
 표시가 있는 세션은 어느 탭도 저장하거나 읽지 않으며, 그 세션을 보여 주던 다른 탭은 `storage` 이벤트나 다음 저장 때
 내려놓는다. 초기화·복원은 표시를 남기지 않으므로 다른 탭이 진행 중인 세션은 그대로다. 명단과 추첨 기록은 탭 사이에
 맞추지 않는다(마지막 저장이 남는다).
+
+A settings edit patches just that field in the latest stored round. If a full save failed
+and the entry still matches this tab's last load or successful full save, the next edit retries
+that save. A missing or unreadable entry is rebuilt from the live tab.
 
 After deletion, `club-draw:v1` pairs the offline picks with `offlineSessionId` so a stale tab
 can preserve the matching snapshot without keeping an admin token. A running draw keeps its

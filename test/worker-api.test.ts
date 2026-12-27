@@ -78,6 +78,29 @@ function pick(sessionId: string, body: Record<string, unknown>): Promise<Respons
 }
 
 describe("session creation", () => {
+  it("recovers the same open after an intervening offline attempt with an extra prize", async () => {
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    let originalId = "";
+    await expect(
+      clientOpen(async (url, init) => {
+        const response = await fetchApi(url, init);
+        originalId = ((await response.json()) as { sessionId: string }).sessionId;
+        throw new TypeError("reply lost");
+      }, roster),
+    ).rejects.toMatchObject({ code: "network" });
+    await expect(
+      clientOpen(
+        async () => {
+          throw new TypeError("offline");
+        },
+        { ...roster, prizes: [...roster.prizes, { id: "extra", name: "Extra" }] },
+      ),
+    ).rejects.toMatchObject({ code: "network" });
+    const recovered = await clientOpen(fetchApi, roster);
+    expect(recovered.sessionId).toBe(originalId);
+    await clientDelete(fetchApi, recovered.sessionId, recovered.adminToken);
+  });
   it("returns an id and token, stores only the token hash, and serves roster in order", async () => {
     const { sessionId, adminToken } = await openSession();
     expect(adminToken.length).toBeGreaterThanOrEqual(40);
@@ -443,6 +466,29 @@ describe("operator client round-trip", () => {
 });
 
 describe("participant client round-trip", () => {
+  it("protects the confirmed edit key from older tabs that only sequence requests", async () => {
+    const { sessionId, adminToken } = await openSession();
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const initial = { participantId: "p1", prizeIds: ["a"] };
+    const { claimToken } = await clientSubmit(fetchApi, sessionId, initial);
+    const old = { ...initial, claimStorage: "participant", claimToken, editSequence: 1 };
+    expect((await pick(sessionId, old)).status).toBe(200);
+    const latest = await clientSubmit(fetchApi, sessionId, {
+      ...initial,
+      prizeIds: ["b"],
+      claimToken,
+    });
+    const response = await pick(sessionId, {
+      ...old,
+      prizeIds: ["c"],
+      editSequence: (latest.editSequence ?? Date.now()) + 1,
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "stale-edit" });
+    await clientClose(fetchApi, sessionId, adminToken);
+    expect((await clientPull(fetchApi, sessionId, adminToken)).picks.b).toEqual(["p1"]);
+  });
   it("lets the participant retry when the first successful reply is lost", async () => {
     const { sessionId, adminToken } = await openSession();
     const fetchApi = (url: string, init?: RequestInit) =>
@@ -635,7 +681,7 @@ describe("participant client round-trip", () => {
     ).rejects.toMatchObject({ code: "already-submitted" });
     expect(
       await clientSubmit(fetchApi, sessionId, { participantId: "p1", prizeIds: ["c"], claimToken }),
-    ).toEqual({ claimToken });
+    ).toEqual({ claimToken, editSequence: expect.any(Number) });
 
     await call("POST", `/api/session/${sessionId}/close`, undefined, adminToken);
     expect((await clientFetchPick(fetchApi, sessionId)).closed).toBe(true);

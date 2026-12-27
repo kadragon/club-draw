@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   claimKey,
   fetchPickSession,
@@ -83,19 +83,128 @@ describe("claim storage", () => {
 });
 
 describe("participant edit token storage", () => {
+  // Keep host locks out of storage fakes. The interleaving case supplies its own lock manager.
+  beforeEach(() => {
+    vi.stubGlobal("navigator", {});
+  });
   afterEach(() => vi.unstubAllGlobals());
-
-  it("reports when the device cannot save an accepted submission", () => {
+  it("reads a newer confirmed sequence from the original participant key", async () => {
+    const store = new Map<string, string>();
     vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+    const claim = { claimToken: "t", prizeIds: ["b"], editSequence: 2 };
+    await saveClaim("s", "p1", claim);
+    const newer = { ...claim, prizeIds: ["c"], editSequence: 3 };
+    store.set('club-draw:claim:["s","p1"]', JSON.stringify({ p1: newer }));
+    expect(loadClaims("s", ROSTER).p1).toEqual(newer);
+  });
+  it("keeps a sequenced edit after an old client stores a delayed success", async () => {
+    const key = 'club-draw:claim:["s","p1"]';
+    const original = { claimToken: "t", prizeIds: ["a"] };
+    const store = new Map([[key, JSON.stringify({ p1: original })]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+    expect(loadClaims("s", ROSTER).p1).toEqual(original);
+    const latest = { ...original, prizeIds: ["c"], editSequence: 2 };
+    expect(await saveClaim("s", "p1", latest)).toBe(true);
+    store.set(key, JSON.stringify({ p1: { ...original, prizeIds: ["b"] } }));
+    expect(loadClaims("s", ROSTER).p1).toEqual(latest);
+  });
+  it("serializes another tab's confirmation between reading and writing the cache", async () => {
+    const store = new Map<string, string>();
+    let queue = Promise.resolve<unknown>(undefined);
+    vi.stubGlobal("navigator", {
+      locks: {
+        request(_name: string, action: () => unknown) {
+          queue = queue.then(action);
+          return queue;
+        },
+      },
+    });
+    const confirm = (prize: string, editSequence: number) =>
+      saveClaim("s", "p1", { claimToken: "t", prizeIds: [prize], editSequence });
+    let later: unknown;
+    let interleave = true;
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem(key: string, value: string) {
+        if (interleave) {
+          interleave = false;
+          later = confirm("c", 2);
+        }
+        store.set(key, value);
+      },
+    });
+    await confirm("b", 1);
+    await later;
+    expect(loadClaims("s", ROSTER).p1?.prizeIds).toEqual(["c"]);
+  });
+
+  it("keeps the later confirmed selection when an earlier success arrives last", async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const edit = async (prize: string, delay: Promise<void>) => {
+      const prizeIds = [prize];
+      const result = await submitPicks(
+        async () => {
+          await delay;
+          return Response.json({ claimToken: "t" });
+        },
+        "s",
+        { participantId: "p1", prizeIds, claimToken: "t" },
+      );
+      return saveClaim("s", "p1", { ...result, prizeIds });
+    };
+    const earlier = edit("b", wait);
+    expect(await edit("c", Promise.resolve())).toBe(true);
+    release();
+    expect(await earlier).toBe("stale-edit");
+    expect(loadClaims("s", ROSTER).p1?.prizeIds).toEqual(["c"]);
+  });
+
+  it("only treats stored participants as submitted, including inherited property names", async () => {
+    const roster = [
+      { id: "constructor", name: "A" },
+      { id: "__proto__", name: "B" },
+    ];
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+    expect(loadClaims("s", roster)[roster[0]!.id]).toBeUndefined();
+    const claim = { claimToken: "t", prizeIds: ["a"] };
+    await saveClaim("s", "__proto__", claim);
+    const saved = loadClaims("s", roster);
+    expect(Object.keys(saved)).toEqual(["__proto__"]);
+    const next = withClaim(saved, "p1", claim);
+    expect(next[roster[1]!.id]).toEqual(claim);
+    expect(next[roster[0]!.id]).toBeUndefined();
+  });
+
+  it("reports when the device cannot save an accepted submission", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
       setItem() {
         throw new DOMException("Storage full", "QuotaExceededError");
       },
     });
 
-    expect(saveClaim("s", "p1", { claimToken: "ta", prizeIds: ["a"] })).toBe(false);
+    expect(await saveClaim("s", "p1", { claimToken: "ta", prizeIds: ["a"] })).toBe(false);
   });
 
-  it("keeps each submission and gives edits precedence over legacy picks in its session", () => {
+  it("keeps each submission and gives edits precedence over legacy picks in its session", async () => {
     const a = { claimToken: "ta", prizeIds: ["a"] };
     const b = { claimToken: "tb", prizeIds: ["b"] };
     const edited = { ...a, prizeIds: ["c"] };
@@ -107,8 +216,8 @@ describe("participant edit token storage", () => {
     });
 
     expect(loadClaims("s", ROSTER)).toEqual({ p1: a });
-    expect(saveClaim("s", "p1", edited)).toBe(true);
-    saveClaim("s", "p2", b);
+    expect(await saveClaim("s", "p1", edited)).toBe(true);
+    await saveClaim("s", "p2", b);
     expect(loadClaims("s", ROSTER)).toEqual({ p1: edited, p2: b });
     expect(loadClaims("other", ROSTER)).toEqual({});
     expect(store.get(claimKey("s"))).toBe(legacy);

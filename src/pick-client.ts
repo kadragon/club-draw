@@ -17,6 +17,7 @@ export interface PickSession {
 /** What this device remembers about one participant's submission. */
 export interface Claim {
   claimToken: string;
+  editSequence?: number;
   prizeIds: string[];
 }
 
@@ -56,27 +57,33 @@ export function claimKey(sessionId: string): string {
 
 /** Parse the stored claims, dropping anything malformed rather than failing the page. */
 export function readClaims(raw: string | null): Claims {
+  const out: Claims = Object.create(null);
   let parsed: unknown;
   try {
     parsed = raw === null ? null : JSON.parse(raw);
   } catch {
-    return {};
+    return out;
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-  const out: Claims = {};
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return out;
   for (const [participantId, v] of Object.entries(parsed)) {
     const c = v as Partial<Claim> | null;
     if (typeof c?.claimToken !== "string" || c.claimToken === "") continue;
     const prizeIds = Array.isArray(c.prizeIds)
       ? c.prizeIds.filter((id): id is string => typeof id === "string")
       : [];
-    out[participantId] = { claimToken: c.claimToken, prizeIds };
+    out[participantId] = {
+      claimToken: c.claimToken,
+      prizeIds,
+      ...(Number.isSafeInteger(c.editSequence) && c.editSequence! > 0
+        ? { editSequence: c.editSequence }
+        : {}),
+    };
   }
   return out;
 }
 
 export function withClaim(claims: Claims, participantId: string, claim: Claim): Claims {
-  return { ...claims, [participantId]: claim };
+  return Object.assign(Object.create(null), claims, { [participantId]: claim });
 }
 
 // Separate keys prevent tabs with stale copies of the session from overwriting each other.
@@ -84,14 +91,26 @@ function participantKey(sessionId: string, participantId: string): string {
   return `club-draw:claim:${JSON.stringify([sessionId, participantId])}`;
 }
 
+// Older tabs can still store a late response under the original participant key.
+// Once a sequenced edit succeeds the Worker refuses all unsequenced replacements.
+function storedClaim(key: string, id: string): Claim | undefined {
+  const edit = localStorage.getItem(`${key}:edit`);
+  const confirmed = edit ? readClaims(edit)[id] : undefined;
+  const raw = localStorage.getItem(key);
+  const original = raw ? readClaims(raw)[id] : undefined;
+  if (!confirmed) return original;
+  return original?.claimToken === confirmed.claimToken &&
+    (original.editSequence ?? 0) > (confirmed.editSequence ?? 0)
+    ? original
+    : confirmed;
+}
+
 export function loadClaims(sessionId: string, participants: readonly Entry[]): Claims {
-  let claims: Claims = {};
+  let claims: Claims = Object.create(null);
   try {
     claims = readClaims(localStorage.getItem(claimKey(sessionId)));
     for (const { id } of participants) {
-      const raw = localStorage.getItem(participantKey(sessionId, id));
-      if (!raw) continue;
-      const claim = readClaims(raw)[id];
+      const claim = storedClaim(participantKey(sessionId, id), id);
       if (claim) claims[id] = claim;
     }
   } catch {
@@ -100,13 +119,29 @@ export function loadClaims(sessionId: string, participants: readonly Entry[]): C
   return claims;
 }
 
-export function saveClaim(sessionId: string, participantId: string, claim: Claim): boolean {
-  try {
-    localStorage.setItem(
-      participantKey(sessionId, participantId),
-      JSON.stringify({ [participantId]: claim }),
-    );
+export async function saveClaim(
+  sessionId: string,
+  participantId: string,
+  claim: Claim,
+): Promise<boolean | "stale-edit"> {
+  const key = participantKey(sessionId, participantId);
+  const save = (): boolean | "stale-edit" => {
+    // Another tab may have confirmed a newer edit while this reply was in flight.
+    const saved = storedClaim(key, participantId);
+    if (
+      saved?.claimToken === claim.claimToken &&
+      (saved.editSequence ?? 0) > (claim.editSequence ?? 0)
+    ) {
+      return "stale-edit";
+    }
+    const target = claim.editSequence === undefined ? key : `${key}:edit`;
+    localStorage.setItem(target, JSON.stringify({ [participantId]: claim }));
     return true;
+  };
+  try {
+    // Keep the check and write together across tabs where Web Locks are available.
+    const locks = globalThis.navigator?.locks;
+    return locks ? await locks.request(key, save) : save();
   } catch {
     // The submission succeeded. In-memory editing still works until reload.
     return false;
@@ -153,7 +188,7 @@ export async function submitPicks(
   fetchFn: FetchLike,
   id: string,
   submission: { participantId: string; prizeIds: string[]; claimToken?: string },
-): Promise<{ claimToken: string }> {
+): Promise<{ claimToken: string; editSequence?: number }> {
   const key = participantKey(id, submission.participantId);
   const initialClaimToken = submission.claimToken
     ? undefined
@@ -168,12 +203,13 @@ export async function submitPicks(
         ...submission,
         initialClaimToken,
         editSequence,
+        editCache: editSequence === undefined ? undefined : true,
         claimStorage: "participant",
       }),
     });
     if (typeof body.claimToken !== "string") throw new SessionApiError(200, "bad-response");
     pendingClaims.delete(key);
-    return { claimToken: body.claimToken };
+    return { claimToken: body.claimToken, editSequence };
   } catch (err) {
     // Only the matching pending claim can promote this retry to a confirmed edit.
     if (initialClaimToken && err instanceof SessionApiError && err.code === "claim-exists") {
