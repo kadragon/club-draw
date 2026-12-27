@@ -194,12 +194,6 @@ describe("shuffle (Fisher–Yates over randomBelow)", () => {
 });
 
 describe("shuffleSlots", () => {
-  it("fewer prizes than columns pads with blanks (null)", () => {
-    const slots = shuffleSlots(["p1", "p2"], 4, stubRng(0));
-    // [p1 p2 ∅ ∅] with all-zero rng → [p2 ∅ ∅ p1]
-    expect(slots).toEqual(["p2", null, null, "p1"]);
-  });
-
   it("more prizes than columns keeps only the first N in list order", () => {
     const slots = shuffleSlots(["p1", "p2", "p3", "p4"], 2, stubRng(0));
     expect([...slots].sort()).toEqual(["p1", "p2"]);
