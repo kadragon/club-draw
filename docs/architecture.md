@@ -82,6 +82,12 @@ worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker�
 | `GET /api/session/:id/snapshot` | 운영자 Bearer | 마감 후에만 `picks` 반환(열려 있으면 409) |
 | `DELETE /api/session/:id` | 운영자 Bearer | 세션·명단·상품·선택 행 일괄 삭제 |
 
+For `POST /api/session`, the operator generates a random `openToken` and keeps it in memory
+until a valid reply. Retrying the same roster and prizes in the same round reuses that secret.
+It becomes the admin token. The Worker hashes it with the validated payload for a stable public
+ID and returns 201 on creation or 200 on replay. An older client can still omit the token and
+receive fresh server-generated credentials. Reloading the page discards unconfirmed attempts.
+
 Participant edits reserve an increasing `editSequence` before sending. The Worker stores
 `participant:<digest>:<sequence>` in `pick.claim_hash` and checks the sequence inside the
 guarded delete. Unsequenced clients can still edit their existing claims until the first

@@ -98,6 +98,26 @@ describe("openRound", () => {
     expect(calls).toEqual(["POST /api/session"]);
   });
 
+  it("reuses an open attempt across rebuilt payloads only until the round resets", async () => {
+    const state = appState();
+    const attempts: string[] = [];
+    const offline: FetchLike = async (_, init) => {
+      attempts.push(JSON.parse(String(init?.body)).openToken);
+      throw new TypeError("offline");
+    };
+    const attempt = () =>
+      expect(openRound(state, offline, structuredClone(payload), idle())).rejects.toMatchObject({
+        code: "network",
+      });
+    await attempt();
+    await attempt();
+    resetSessionState(state);
+    await attempt();
+    expect(attempts[0]).toEqual(expect.any(String));
+    expect(attempts[1]).toBe(attempts[0]);
+    expect(attempts[2]).not.toBe(attempts[0]);
+  });
+
   it("still opens when only part of the roster is left", async () => {
     const state = appState();
     const { fetchFn } = server([opened], () => {

@@ -96,7 +96,7 @@ export async function openRound(
     return state.records === records ? null : "reset";
   };
 
-  const { sessionId, adminToken } = await openSession(fetchFn, payload);
+  const { sessionId, adminToken } = await openSession(fetchFn, payload, records);
   const outcome = lost();
   const session: SessionRef = { id: sessionId, adminToken, closedAt: null };
   if (outcome !== null) session.deleteOnly = true;
