@@ -843,6 +843,32 @@ it.each([null, "{bad", "null", "[]"])(
   },
 );
 
+it.each([false, true])(
+  "retries a failed draw on a settings save unless another tab saved first (other save: %s)",
+  (otherSaved) => {
+    const live = defaultState();
+    live.participants = [p("a"), p("b")];
+    live.prizes = [{ id: "z", name: "gift" }];
+    saveState(live);
+    const other = loadState();
+    recordWin(live, "a", "z", "2026-12-27T00:00:00.000Z");
+    const { setItem } = localStorage;
+    localStorage.setItem = () => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    };
+    expect(saveState(live)).toBe(false);
+    localStorage.setItem = setItem;
+    if (otherSaved) {
+      recordWin(other, "b", "z", "2026-12-27T00:00:01.000Z");
+      saveState(other);
+    }
+    live.settings.sound = false;
+    expect(saveState(live, "sound")).toBe(true);
+    const expected = otherSaved ? other : live;
+    expect(loadState()).toEqual({ ...expected, settings: live.settings });
+  },
+);
+
 describe("recordWin", () => {
   const AT = "2026-09-22T00:00:00.000Z";
 
