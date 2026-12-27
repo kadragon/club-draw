@@ -84,6 +84,18 @@ describe("claim storage", () => {
 
 describe("participant edit token storage", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("reads a newer confirmed sequence from the original participant key", async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    });
+    const claim = { claimToken: "t", prizeIds: ["b"], editSequence: 2 };
+    await saveClaim("s", "p1", claim);
+    const newer = { ...claim, prizeIds: ["c"], editSequence: 3 };
+    store.set('club-draw:claim:["s","p1"]', JSON.stringify({ p1: newer }));
+    expect(loadClaims("s", ROSTER).p1).toEqual(newer);
+  });
   it("keeps a sequenced edit after an old client stores a delayed success", async () => {
     const key = 'club-draw:claim:["s","p1"]';
     const original = { claimToken: "t", prizeIds: ["a"] };

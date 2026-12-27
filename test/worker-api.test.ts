@@ -466,6 +466,29 @@ describe("operator client round-trip", () => {
 });
 
 describe("participant client round-trip", () => {
+  it("protects the confirmed edit key from older tabs that only sequence requests", async () => {
+    const { sessionId, adminToken } = await openSession();
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const initial = { participantId: "p1", prizeIds: ["a"] };
+    const { claimToken } = await clientSubmit(fetchApi, sessionId, initial);
+    const old = { ...initial, claimStorage: "participant", claimToken, editSequence: 1 };
+    expect((await pick(sessionId, old)).status).toBe(200);
+    const latest = await clientSubmit(fetchApi, sessionId, {
+      ...initial,
+      prizeIds: ["b"],
+      claimToken,
+    });
+    const response = await pick(sessionId, {
+      ...old,
+      prizeIds: ["c"],
+      editSequence: (latest.editSequence ?? Date.now()) + 1,
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "stale-edit" });
+    await clientClose(fetchApi, sessionId, adminToken);
+    expect((await clientPull(fetchApi, sessionId, adminToken)).picks.b).toEqual(["p1"]);
+  });
   it("lets the participant retry when the first successful reply is lost", async () => {
     const { sessionId, adminToken } = await openSession();
     const fetchApi = (url: string, init?: RequestInit) =>

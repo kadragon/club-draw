@@ -166,6 +166,7 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
     initialClaimToken?: unknown;
     claimStorage?: unknown;
     editSequence?: unknown;
+    editCache?: unknown;
   } | null;
   const participantId = body?.participantId;
   const session = await env.DB.prepare(
@@ -210,7 +211,11 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
     return fail(400, "invalid-edit-sequence");
   // Only a sequenced edit can replace a sequenced row. Compare in the DELETE
   // itself so a delayed request cannot pass a check before a newer commit.
-  const storedHash = sequence === undefined ? baseHash : `${baseHash}:${sequence}`;
+  // Older clients send a sequence but cannot update the dedicated edit key.
+  // The numeric prefix remains readable by SQLite's integer cast.
+  const editCache = body?.editCache === true;
+  const storedHash =
+    sequence === undefined ? baseHash : `${baseHash}:${sequence}${editCache ? ":edit" : ""}`;
   const open = "EXISTS (SELECT 1 FROM session WHERE id = ?1 AND closed_at IS NULL)";
 
   // An unconfirmed PUT can arrive after a successful retry. Only an edit may replace rows.
@@ -218,7 +223,8 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
     env.DB.prepare(
       `DELETE FROM pick WHERE session_id = ?1 AND participant_id = ?2 AND ${open}
        AND (claim_hash IN (?3, ?4) OR (
-         instr(claim_hash, ?4 || ':') = 1 AND CAST(substr(claim_hash, length(?4) + 2) AS INTEGER) < ?5
+         (?6 = 1 OR substr(claim_hash, -5) <> ':edit')
+         AND instr(claim_hash, ?4 || ':') = 1 AND CAST(substr(claim_hash, length(?4) + 2) AS INTEGER) < ?5
        ))`,
     ).bind(
       id,
@@ -226,6 +232,7 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
       supplied ? claimHash : null,
       supplied ? baseHash : null,
       sequence ?? null,
+      editCache ? 1 : 0,
     ),
     env.DB.prepare(
       `INSERT INTO pick (session_id, participant_id, prize_id, claim_hash, at)

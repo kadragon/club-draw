@@ -95,10 +95,14 @@ function participantKey(sessionId: string, participantId: string): string {
 // Once a sequenced edit succeeds the Worker refuses all unsequenced replacements.
 function storedClaim(key: string, id: string): Claim | undefined {
   const edit = localStorage.getItem(`${key}:edit`);
-  const confirmed = edit && readClaims(edit)[id];
-  if (confirmed) return confirmed;
+  const confirmed = edit ? readClaims(edit)[id] : undefined;
   const raw = localStorage.getItem(key);
-  return raw ? readClaims(raw)[id] : undefined;
+  const original = raw ? readClaims(raw)[id] : undefined;
+  if (!confirmed) return original;
+  return original?.claimToken === confirmed.claimToken &&
+    (original.editSequence ?? 0) > (confirmed.editSequence ?? 0)
+    ? original
+    : confirmed;
 }
 
 export function loadClaims(sessionId: string, participants: readonly Entry[]): Claims {
@@ -199,6 +203,7 @@ export async function submitPicks(
         ...submission,
         initialClaimToken,
         editSequence,
+        editCache: editSequence === undefined ? undefined : true,
         claimStorage: "participant",
       }),
     });
