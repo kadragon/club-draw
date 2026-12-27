@@ -114,7 +114,7 @@ function readMethod(v: unknown): DrawMethod {
  */
 export function readPicks(v: unknown): PicksMap {
   if (!isObj(v) || Array.isArray(v)) return {};
-  const out: Record<string, string[]> = {};
+  const out: Record<string, string[]> = Object.create(null);
   for (const [prizeId, ids] of Object.entries(v)) {
     if (!Array.isArray(ids)) continue;
     out[prizeId] = [...new Set(ids.filter((id): id is string => typeof id === "string"))];

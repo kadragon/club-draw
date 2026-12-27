@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { candidatesFor } from "../src/draw.js";
+import { countPickers } from "../src/session.js";
 import { deleteRound, displacedNotice } from "../src/session-flow.js";
 import {
   type AppState,
@@ -13,6 +15,7 @@ import {
   loadState,
   nextLeftHandle,
   normalizeWins,
+  readPicks,
   recordWin,
   resetSessionState,
   SPIN_MS_MAX,
@@ -263,6 +266,23 @@ describe("loadState — preference mode fields", () => {
   it("falls back to all mode on an unrecognized mode string", () => {
     put({ settings: { spinMs: 5000, sound: true, mode: "roulette-supreme" } });
     expect(loadState().settings.mode).toBe("all");
+  });
+
+  it("keeps __proto__ as a prize key through counting, save, reload and preference selection", () => {
+    const prizeId = "__proto__";
+    const picks = readPicks({ [prizeId]: ["a", null, "a", 7], broken: "b" });
+    expect(countPickers(picks)).toBe(1);
+    const state = defaultState();
+    state.settings.mode = "preference";
+    state.participants = [p("a"), p("b")];
+    state.prizes = [{ id: prizeId, name: "Gift" }];
+    state.picks = picks;
+    expect(saveState(state)).toBe(true);
+    const restored = loadState();
+    expect(Object.entries(restored.picks)).toEqual([[prizeId, ["a"]]]);
+    expect(
+      candidatesFor(restored.participants, restored.settings.mode, restored.picks, prizeId),
+    ).toEqual({ candidates: [p("a")], fellBack: false });
   });
 
   it("drops a non-array picks entry and non-string ids, and collapses duplicates", () => {
