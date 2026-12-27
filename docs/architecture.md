@@ -82,6 +82,11 @@ worker/index.ts  →  src/picks.ts, src/entries.ts   (이 한 방향만. Worker�
 | `GET /api/session/:id/snapshot` | 운영자 Bearer | 마감 후에만 `picks` 반환(열려 있으면 409) |
 | `DELETE /api/session/:id` | 운영자 Bearer | 세션·명단·상품·선택 행 일괄 삭제 |
 
+Participant edits reserve an increasing `editSequence` before sending. The Worker stores
+`participant:<digest>:<sequence>` in `pick.claim_hash` and checks the sequence inside the
+guarded delete. Unsequenced clients can still edit their existing claims until the first
+sequenced edit. After that, stale or unsequenced edits return 409 (`stale-edit`).
+
 토큰은 평문 저장하지 않는다 — D1엔 SHA-256 hex만. 운영자 토큰은 운영자 localStorage의
 `state.session.adminToken`에만 있다. 탭마다 `club-draw:v1` 전체를 덮어쓰므로, `saveState`는 자기 세션 핸들과 그 자리에
 있던 다른 탭의 핸들을 먼저 세션별 키 `club-draw:left:{sessionId}`에 명단·상품 id, picks와 함께 적는다.

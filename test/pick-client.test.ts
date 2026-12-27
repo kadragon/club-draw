@@ -145,6 +145,7 @@ describe("pickErrorMessage", () => {
       "session-closed",
       "already-submitted",
       "bad-claim",
+      "stale-edit",
       "too-many",
       "unknown-prize",
       "unknown-participant",

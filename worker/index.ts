@@ -151,6 +151,7 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
     claimToken?: unknown;
     initialClaimToken?: unknown;
     claimStorage?: unknown;
+    editSequence?: unknown;
   } | null;
   const participantId = body?.participantId;
   const session = await env.DB.prepare(
@@ -181,14 +182,37 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
   const claimHash = await sha256Hex(claimToken);
   // Old tabs write a session-wide cache that cannot update a participant key.
   // Upgrade on the first individual save and never let a legacy write replace it.
-  const storedHash = body?.claimStorage === "participant" ? `participant:${claimHash}` : claimHash;
+  const individual = body?.claimStorage === "participant";
+  const baseHash = individual ? `participant:${claimHash}` : claimHash;
+  const sequence = body?.editSequence;
+  if (
+    sequence !== undefined &&
+    (!supplied ||
+      !individual ||
+      typeof sequence !== "number" ||
+      !Number.isSafeInteger(sequence) ||
+      sequence <= 0)
+  )
+    return fail(400, "invalid-edit-sequence");
+  // Only a sequenced edit can replace a sequenced row. Compare in the DELETE
+  // itself so a delayed request cannot pass a check before a newer commit.
+  const storedHash = sequence === undefined ? baseHash : `${baseHash}:${sequence}`;
   const open = "EXISTS (SELECT 1 FROM session WHERE id = ?1 AND closed_at IS NULL)";
 
   // An unconfirmed PUT can arrive after a successful retry. Only an edit may replace rows.
   const [, inserted] = await env.DB.batch([
     env.DB.prepare(
-      `DELETE FROM pick WHERE session_id = ?1 AND participant_id = ?2 AND claim_hash IN (?3, ?4) AND ${open}`,
-    ).bind(id, participantId, supplied ? claimHash : null, supplied ? storedHash : null),
+      `DELETE FROM pick WHERE session_id = ?1 AND participant_id = ?2 AND ${open}
+       AND (claim_hash IN (?3, ?4) OR (
+         instr(claim_hash, ?4 || ':') = 1 AND CAST(substr(claim_hash, length(?4) + 2) AS INTEGER) < ?5
+       ))`,
+    ).bind(
+      id,
+      participantId,
+      supplied ? claimHash : null,
+      supplied ? baseHash : null,
+      sequence ?? null,
+    ),
     env.DB.prepare(
       `INSERT INTO pick (session_id, participant_id, prize_id, claim_hash, at)
        SELECT ?1, ?2, value, ?3, ?4 FROM json_each(?5)
@@ -206,13 +230,15 @@ async function submitPicks(request: Request, env: Env, id: string): Promise<Resp
 
   const now = await env.DB.prepare(
     `SELECT closed_at, EXISTS (
-       SELECT 1 FROM pick WHERE session_id = ?1 AND participant_id = ?2 AND claim_hash = ?3
+       SELECT 1 FROM pick WHERE session_id = ?1 AND participant_id = ?2
+         AND (claim_hash = ?3 OR instr(claim_hash, ?3 || ':') = 1)
      ) AS same_claim FROM session WHERE id = ?1`,
   )
-    .bind(id, participantId, storedHash)
+    .bind(id, participantId, baseHash)
     .first<{ closed_at: string | null; same_claim: number }>();
   if (!now) return fail(404, "not-found");
   if (now.closed_at !== null) return fail(409, "session-closed");
+  if (supplied && now.same_claim) return fail(409, "stale-edit");
   if (initial && now.same_claim) return fail(409, "claim-exists");
   return supplied ? fail(403, "bad-claim") : fail(409, "already-submitted");
 }

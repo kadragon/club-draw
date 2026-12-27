@@ -399,7 +399,11 @@ describe("participant client round-trip", () => {
     });
 
     const { claimToken } = await clientSubmit(fetchApi, sessionId, submission);
-    await clientSubmit(fetchApi, sessionId, { ...submission, claimToken, prizeIds: ["b"] });
+    const edit = { ...submission, claimToken, prizeIds: ["b"] };
+    await expect(clientSubmit(loseReply, sessionId, edit)).rejects.toMatchObject({
+      code: "network",
+    });
+    await clientSubmit(fetchApi, sessionId, edit);
     await clientClose(fetchApi, sessionId, adminToken);
     expect((await clientPull(fetchApi, sessionId, adminToken)).picks).toEqual({
       a: [],
@@ -433,6 +437,65 @@ describe("participant client round-trip", () => {
       c: ["p1"],
       d: [],
     });
+  });
+
+  it("keeps a confirmed edit when an earlier edit arrives last", async () => {
+    const { sessionId, adminToken } = await openSession();
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const first = { participantId: "p1", prizeIds: ["a"] };
+    const { claimToken } = await clientSubmit(fetchApi, sessionId, first);
+    const edit = { ...first, claimToken, prizeIds: ["b"] };
+    let delayed!: Request;
+    await expect(
+      clientSubmit(
+        async (url, init) => {
+          delayed = new Request(`http://local${url}`, init);
+          throw new TypeError("connection dropped");
+        },
+        sessionId,
+        edit,
+      ),
+    ).rejects.toMatchObject({ code: "network" });
+
+    await clientSubmit(fetchApi, sessionId, { ...edit, prizeIds: ["c"] });
+    const late = await worker.fetch(delayed, env);
+    await clientClose(fetchApi, sessionId, adminToken);
+    expect((await clientPull(fetchApi, sessionId, adminToken)).picks).toEqual({
+      a: [],
+      b: [],
+      c: ["p1"],
+      d: [],
+    });
+    expect(late.status).toBe(409);
+  });
+
+  it("accepts unsequenced participant edits until a sequenced edit upgrades the claim", async () => {
+    const { sessionId } = await openSession();
+    const old = {
+      participantId: "p1",
+      prizeIds: ["a"],
+      claimStorage: "participant",
+      initialClaimToken: "t",
+    };
+    expect((await pick(sessionId, old)).status).toBe(200);
+    expect(await (await pick(sessionId, old)).json()).toEqual({ error: "claim-exists" });
+    const edit = {
+      participantId: "p1",
+      claimStorage: "participant",
+      claimToken: "t",
+      prizeIds: ["b"],
+    };
+    expect((await pick(sessionId, edit)).status).toBe(200);
+    const ordered = { ...edit, prizeIds: ["c"], editSequence: 9 };
+    expect((await pick(sessionId, ordered)).status).toBe(200);
+    expect((await pick(sessionId, edit)).status).toBe(409);
+    expect((await pick(sessionId, ordered)).status).toBe(409);
+    expect((await pick(sessionId, { ...ordered, editSequence: 10 })).status).toBe(200);
+    expect((await pick(sessionId, { ...ordered, editSequence: 11, claimToken: "x" })).status).toBe(
+      403,
+    );
+    expect((await pick(sessionId, { ...ordered, editSequence: 11.5 })).status).toBe(400);
   });
 
   it("rejects old-tab overwrites only after that participant switches to individual storage", async () => {

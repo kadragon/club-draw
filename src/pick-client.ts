@@ -133,6 +133,22 @@ export async function fetchPickSession(fetchFn: FetchLike, id: string): Promise<
 // A retry in this page must work even if the Worker committed before the reply was lost.
 const pendingClaims = new Map<string, string>();
 
+// Reserve before sending, even when the reply never arrives. Keep the counter
+// across reloads and tabs, with an in-page fallback when storage is blocked.
+let lastSequence = 0;
+function nextEditSequence(): number {
+  const key = "club-draw:edit-sequence";
+  lastSequence = Math.max(Date.now(), lastSequence + 1);
+  try {
+    const stored = Number(localStorage.getItem(key));
+    if (Number.isSafeInteger(stored + 1) && stored >= lastSequence) lastSequence = stored + 1;
+    localStorage.setItem(key, String(lastSequence));
+  } catch {
+    // The current page can still order its own edits.
+  }
+  return lastSequence;
+}
+
 export async function submitPicks(
   fetchFn: FetchLike,
   id: string,
@@ -143,11 +159,17 @@ export async function submitPicks(
     ? undefined
     : (pendingClaims.get(key) ?? newToken());
   if (initialClaimToken) pendingClaims.set(key, initialClaimToken);
+  const editSequence = submission.claimToken ? nextEditSequence() : undefined;
   try {
     const body = await request<{ claimToken?: unknown }>(fetchFn, sessionPath(id, "/pick"), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...submission, initialClaimToken, claimStorage: "participant" }),
+      body: JSON.stringify({
+        ...submission,
+        initialClaimToken,
+        editSequence,
+        claimStorage: "participant",
+      }),
     });
     if (typeof body.claimToken !== "string") throw new SessionApiError(200, "bad-response");
     pendingClaims.delete(key);
@@ -173,6 +195,8 @@ export function pickErrorMessage(err: unknown): string {
       return "접수가 마감되어 더 이상 제출하거나 수정할 수 없습니다.";
     case "already-submitted":
       return "이미 제출한 이름입니다. 처음 제출한 기기에서만 수정할 수 있습니다.";
+    case "stale-edit":
+      return "더 최근에 저장된 선택이 있습니다. 다시 확인하고 제출하세요.";
     case "bad-claim":
       return "이 기기의 제출 기록이 서버와 맞지 않아 수정할 수 없습니다.";
     case "too-many":
