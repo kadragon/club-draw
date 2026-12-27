@@ -1522,13 +1522,23 @@ els.resetSession.addEventListener("click", async () => {
 });
 
 // ── Backup / Restore ─────────────────────────────────────────────────────────
-els.backupDownload.addEventListener("click", () =>
-  downloadText(backupFilename(new Date()), encodeBackup(state)),
-);
-els.backupShow.addEventListener("click", () => {
-  els.restoreText.value = encodeBackup(state);
-  els.restoreText.scrollIntoView({ behavior: "smooth", block: "nearest" });
-});
+function exportBackup(download: boolean) {
+  let token: string;
+  try {
+    token = encodeBackup(state);
+  } catch {
+    els.status.textContent =
+      "백업을 만들 수 없습니다. 참가자와 상품 이름에 잘못된 문자가 있는지 확인하세요.";
+    return;
+  }
+  if (download) downloadText(backupFilename(new Date()), token);
+  else {
+    els.restoreText.value = token;
+    els.restoreText.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+}
+els.backupDownload.addEventListener("click", () => exportBackup(true));
+els.backupShow.addEventListener("click", () => exportBackup(false));
 
 async function applyRestore(token: string) {
   if (spinLocked()) return;

@@ -19,6 +19,9 @@ export function encodeBackup(state: {
   participants: readonly Participant[];
   prizes: readonly Prize[];
 }): string {
+  if ([...state.participants, ...state.prizes].some(({ name }) => UNPAIRED_SURROGATE.test(name))) {
+    throw new Error("invalid text in backup");
+  }
   const payload: BackupData = {
     participants: state.participants.map(({ name, cumulativeWins }) => ({ name, cumulativeWins })),
     prizes: state.prizes.map(({ name }) => ({ name })),

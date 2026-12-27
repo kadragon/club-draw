@@ -45,6 +45,12 @@ describe("encodeBackup / decodeBackup round-trip", () => {
     }
   });
 
+  it("refuses to export a token that would fail to restore legacy text", () => {
+    const invalid = { id: "a", name: "A\ud800", cumulativeWins: 0, excluded: false };
+    expect(() => encodeBackup({ participants: [invalid], prizes: [] })).toThrow();
+    expect(() => encodeBackup({ participants: [], prizes: [invalid] })).toThrow();
+  });
+
   it("produces a single-line opaque token (no newlines)", () => {
     const token = encodeBackup(SAMPLE_STATE);
     expect(token).not.toContain("\n");
