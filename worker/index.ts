@@ -266,7 +266,7 @@ async function snapshot(request: Request, env: Env, id: string): Promise<Respons
   ]);
   // Deletion after authorization must not overwrite offline picks with an empty snapshot.
   if (prizes!.results.length === 0) return fail(404, "not-found");
-  const map: Record<string, string[]> = {};
+  const map: Record<string, string[]> = Object.create(null);
   for (const r of prizes!.results as { prize_id: string }[]) map[r.prize_id] = [];
   for (const r of picks!.results as { prize_id: string; participant_id: string }[]) {
     map[r.prize_id]?.push(r.participant_id);

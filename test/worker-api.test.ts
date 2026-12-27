@@ -209,6 +209,24 @@ describe("operator endpoints", () => {
     expect((await call("GET", `/api/session/${sessionId}/snapshot`)).status).toBe(401);
   });
 
+  it("includes every accepted prize id in the closed snapshot", async () => {
+    const fetchApi = (url: string, init?: RequestInit) =>
+      worker.fetch(new Request(`http://local${url}`, init), env);
+    const prizeId = "__proto__";
+    const { sessionId, adminToken } = await clientOpen(fetchApi, {
+      ...roster,
+      prizes: [
+        { id: prizeId, name: "A" },
+        { id: "b", name: "B" },
+      ],
+    });
+    await clientSubmit(fetchApi, sessionId, { participantId: "p1", prizeIds: [prizeId] });
+    await clientClose(fetchApi, sessionId, adminToken);
+
+    const res = await call("GET", `/api/session/${sessionId}/snapshot`, undefined, adminToken);
+    expect(await res.json()).toMatchObject({ picks: { [prizeId]: ["p1"], b: [] } });
+  });
+
   it("refuse a snapshot while open, then return the picks map after close", async () => {
     const { sessionId, adminToken } = await openSession();
     await pick(sessionId, { participantId: "p1", prizeIds: ["a", "b"] });
