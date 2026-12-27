@@ -139,22 +139,23 @@ export async function submitPicks(
   submission: { participantId: string; prizeIds: string[]; claimToken?: string },
 ): Promise<{ claimToken: string }> {
   const key = participantKey(id, submission.participantId);
-  const claimToken = submission.claimToken ?? pendingClaims.get(key) ?? newToken();
-  if (!submission.claimToken) pendingClaims.set(key, claimToken);
+  const initialClaimToken = submission.claimToken
+    ? undefined
+    : (pendingClaims.get(key) ?? newToken());
+  if (initialClaimToken) pendingClaims.set(key, initialClaimToken);
   try {
     const body = await request<{ claimToken?: unknown }>(fetchFn, sessionPath(id, "/pick"), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...submission, claimToken, claimStorage: "participant" }),
+      body: JSON.stringify({ ...submission, initialClaimToken, claimStorage: "participant" }),
     });
     if (typeof body.claimToken !== "string") throw new SessionApiError(200, "bad-response");
     pendingClaims.delete(key);
     return { claimToken: body.claimToken };
   } catch (err) {
-    // A first attempt with a fresh token still means "already submitted" on a mismatch.
-    if (!submission.claimToken && err instanceof SessionApiError && err.code === "bad-claim") {
-      pendingClaims.delete(key);
-      throw new SessionApiError(409, "already-submitted");
+    // Only the matching pending claim can promote this retry to a confirmed edit.
+    if (initialClaimToken && err instanceof SessionApiError && err.code === "claim-exists") {
+      return submitPicks(fetchFn, id, { ...submission, claimToken: initialClaimToken });
     }
     throw err;
   }
