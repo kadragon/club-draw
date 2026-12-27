@@ -165,13 +165,22 @@ export function loadState(): AppState {
 // null marks a stale pool whose fallback expired before the next snapshot was available.
 const offline = new WeakMap<PicksMap, { id: string; picks: PicksMap } | null>();
 
+function storedRound(): Record<string, unknown> | null {
+  const raw = localStorage.getItem(KEY);
+  if (!raw) return null;
+  try {
+    const data: unknown = JSON.parse(raw);
+    return isObj(data) && !Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 function readState(): AppState {
   const base = defaultState();
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return base;
-    const data = JSON.parse(raw) as unknown;
-    if (!isObj(data)) return base;
+    const data = storedRound();
+    if (!data) return base;
 
     const participants = Array.isArray(data.participants)
       ? (data.participants as unknown[]).filter(isObj).map((p) => ({
@@ -237,11 +246,14 @@ export function saveState(state: AppState, setting?: keyof Settings): boolean {
   try {
     if (setting) {
       // A settings edit must not roll back another tab's draw or offline snapshot.
-      const raw = localStorage.getItem(KEY);
-      const latest = raw === null ? defaultState() : JSON.parse(raw);
-      latest.settings = { ...latest.settings, [setting]: state.settings[setting] };
-      localStorage.setItem(KEY, JSON.stringify(latest));
-      return true;
+      const latest = storedRound();
+      if (latest) {
+        const settings = isObj(latest.settings) ? latest.settings : {};
+        latest.settings = { ...settings, [setting]: state.settings[setting] };
+        localStorage.setItem(KEY, JSON.stringify(latest));
+        return true;
+      }
+      // No usable round to patch. Recover this tab's data with a full save.
     }
     const stored = readState();
     // One try for all writes: when a handle has no room, the entry must not be overwritten.
