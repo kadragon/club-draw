@@ -783,6 +783,9 @@ describe("resetSessionState / applyBackupData — preference data", () => {
       { name: "B", cumulativeWins: 1 },
     ]);
     expect(s.participants[0]!.id).not.toBe("a");
+    expect(s.participants[0]!.excluded).toBe(false);
+    expect(s.prizes[0]!.drawn).toBeFalsy();
+    expect(s.prizes[0]!.winnerId).toBeUndefined();
     expect(s.prizes.map((z) => z.name)).toEqual(["cup"]);
     expect(s.settings.mode).toBe("preference");
   });

@@ -35,6 +35,28 @@ bun run cf d1 migrations list "$DB_ID" --dir migrations           # 원격 미�
   마이그레이션을 추가하면 테스트 `beforeAll`에도 같은 파일을 넣을 것(안 넣으면 테스트는
   옛 스키마로 초록불).
 
+### Recovering D1 after a migration
+
+`bun run deploy` applies migrations before publishing the Worker. If publishing fails, check
+the active Worker and `d1_migrations` first. Rolling back Worker code leaves D1 unchanged.
+Prefer a compatible forward migration when possible.
+
+1. Before migrating, verify the account and `DB_ID`. Record the UTC time and the bookmark from
+   `bun run cf d1 time-travel get-bookmark "$DB_ID"` outside the repo.
+2. For recovery, pause writes and deployments. Save a fresh bookmark for undo. Confirm the
+   pre-migration bookmark is within the [D1 Time Travel retention window](https://developers.cloudflare.com/d1/reference/time-travel/).
+   If missing, look it up with `get-bookmark "$DB_ID" --timestamp "$PRE_MIGRATION_UTC"` (ISO 8601).
+   Stop if the target is uncertain or unavailable.
+3. Obtain approval for a **whole-database rewind**. Later submissions will be lost and deleted
+   sessions may reappear. Check Worker compatibility and plan how to reconcile those changes
+   before proceeding. This cannot recover browser data or operator tokens.
+4. Preview with `bun run cf d1 time-travel restore "$DB_ID" --bookmark "$PRE_MIGRATION_BOOKMARK" --dry-run`.
+   Only after verifying the target, repeat without `--dry-run` and confirm interactively.
+   Keep the returned undo bookmark.
+5. Before resuming traffic, check the schema, pending migrations, session deletions and active
+   Worker compatibility. If the restore was wrong, repeat the approval and restore steps with
+   the undo bookmark. Resolve the faulty migration path before deploying again.
+
 ## 선호 세션 운영
 
 1. 운영자 SPA에서 추첨 방식 **선호**로 전환 → 서버 저장 고지 확인 → 세션 개설.
