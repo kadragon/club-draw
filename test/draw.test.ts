@@ -198,6 +198,11 @@ describe("computeTargetRotation — absolute value (sign-sensitive)", () => {
     expect(computeTargetRotation(wheel, 0, 0, 0.5)).toBeCloseTo((7 * PI) / 4, 10);
   });
 
+  it("lands a quarter of the way into wedge 3 after five turns", () => {
+    // The target is 3π/2 + π/8 = 13π/8, leaving 3π/8 of clockwise rotation.
+    expect(computeTargetRotation(wheel, 3, 5, 0.25)).toBeCloseTo(5 * TWO_PI + (3 * PI) / 8, 10);
+  });
+
   it("adds full turns", () => {
     expect(computeTargetRotation(wheel, 3, 5, 0.5)).toBeCloseTo(5 * TWO_PI + PI / 4, 10);
   });
