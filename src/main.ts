@@ -1556,7 +1556,11 @@ async function applyRestore(token: string) {
   }
   if (
     !(await confirmDiscard(state, (warning) =>
-      confirmModal(`현재 데이터를 백업 내용으로 교체할까요? (세션 기록은 초기화됩니다)${warning}`),
+      confirmModal(
+        `현재 명단과 상품을 백업 내용(참가자 ${data.participants.length}명, 상품 ${data.prizes.length}개)으로 모두 교체할까요? ` +
+          "모두 다시 추첨 대상이 됩니다. 당첨 기록과 상품별 당첨자, 가져온 선호 선택, 세션 연결이 초기화됩니다. " +
+          `누적 당첨 횟수는 백업 값을 사용하고 현재 설정은 유지합니다.${warning}`,
+      ),
     ))
   )
     return;
